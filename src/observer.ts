@@ -29,6 +29,22 @@ const capture = async (): Promise<void> => {
     url: location.href,
     title: document.title,
     visibleText: document.body?.innerText.slice(0, 20_000) ?? "",
+    headings: [...document.querySelectorAll("h1, h2, h3")]
+      .map((element) => element.textContent?.trim())
+      .filter((text): text is string => Boolean(text)),
+    interactiveElements: [
+      ...document.querySelectorAll("button, [role=button], input, select, a"),
+    ]
+      .map((element) => ({
+        tag: element.tagName.toLowerCase(),
+        text: element.textContent?.trim().slice(0, 120) ?? "",
+        ariaLabel: element.getAttribute("aria-label"),
+        type: element.getAttribute("type"),
+        disabled: element instanceof HTMLButtonElement && element.disabled,
+      }))
+      .filter((element) => element.text || element.ariaLabel),
+    localStorageKeys: Object.keys(localStorage).sort(),
+    sessionStorageKeys: Object.keys(sessionStorage).sort(),
   }));
 
   await writeFile(
