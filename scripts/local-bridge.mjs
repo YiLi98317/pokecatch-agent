@@ -10,6 +10,12 @@ await mkdir(new URL("../runtime/", import.meta.url), { recursive: true });
 const server = createServer(async (request, response) => {
   response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+
+  if (request.method === "OPTIONS") {
+    response.writeHead(204).end();
+    return;
+  }
 
   if (request.method !== "POST" || request.url !== "/snapshot") {
     response.writeHead(404).end("Not found");
