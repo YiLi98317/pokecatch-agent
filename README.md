@@ -6,11 +6,15 @@ TypeScript foundation for a PokeCatch automation agent.
 
 - `src/core/types.ts` — game-state and action contracts.
 - `src/core/decision-engine.ts` — pure, deterministic strategy decisions.
+- `src/browser/browser-probe.ts` — read-only page and storage inspection.
+- `src/runtime/dry-run.ts` — safe inspection entry point; no game actions.
 - `src/index.ts` — minimal executable entry point.
 
-The next adapter should read the game state from the browser (DOM, page state,
-or an explicitly permitted integration) and translate it into `GameState`. The
-decision engine should not know how the browser is controlled.
+The browser probe currently captures page metadata, visible text, and storage
+keys without exposing storage values. Its mapper is intentionally conservative;
+the next step is to inspect the live game and replace heuristics with selectors
+or a supported runtime API. The decision engine should not know how the browser
+is controlled.
 
 ## Development
 
