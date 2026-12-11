@@ -23,3 +23,7 @@ npm install
 npm run build
 npm start
 ```
+
+To load the read-only Chrome probe, open `chrome://extensions`, enable
+Developer mode, choose **Load unpacked**, and select the generated `dist/`
+folder. The extension is restricted to `https://pokecatch-online.app/*`.

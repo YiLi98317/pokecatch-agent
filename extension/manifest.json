@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "PokeCatch Agent (Dry Run)",
+  "version": "0.1.0",
+  "description": "Read-only inspection for the PokeCatch agent.",
+  "content_scripts": [
+    {
+      "matches": ["https://pokecatch-online.app/*"],
+      "js": ["extension/content-script.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": []
+}
