@@ -5,11 +5,14 @@
   "description": "TypeScript foundation for a PokeCatch game agent.",
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-extension-manifest.mjs",
+    "build": "tsc -p tsconfig.json",
+    "observe": "node dist/observer.js",
     "start": "node dist/index.js",
-    "bridge": "node scripts/local-bridge.mjs"
+    "test": "node --test"
   },
   "devDependencies": {
+    "@types/node": "^22.10.2",
+    "playwright": "^1.57.0",
     "typescript": "^5.7.2"
   }
 }

@@ -6,33 +6,18 @@ TypeScript foundation for a PokeCatch automation agent.
 
 - `src/core/types.ts` — game-state and action contracts.
 - `src/core/decision-engine.ts` — pure, deterministic strategy decisions.
-- `src/browser/browser-probe.ts` — read-only page and storage inspection.
-- `src/runtime/dry-run.ts` — safe inspection entry point; no game actions.
+- `src/observer.ts` — Playwright observer using a separate persistent browser profile.
 - `src/index.ts` — minimal executable entry point.
 
-The browser probe currently captures page metadata, visible text, and storage
-keys without exposing storage values. Its mapper is intentionally conservative;
-the next step is to inspect the live game and replace heuristics with selectors
-or a supported runtime API. The decision engine should not know how the browser
-is controlled.
+The observer is strictly read-only: it opens a separate profile, captures page
+metadata, visible text, console errors, and failed network responses, and writes
+compact JSON to `runtime/observer-snapshot.json`. It does not click, type,
+navigate after startup, call game APIs, or write browser storage.
 
 ## Development
 
 ```sh
 npm install
 npm run build
-npm start
+npm run observe
 ```
-
-To load the read-only Chrome probe, open `chrome://extensions`, enable
-Developer mode, choose **Load unpacked**, and select the generated `dist/`
-folder. The extension is restricted to `https://pokecatch-online.app/*`.
-
-To save inspection snapshots locally, run this in another terminal:
-
-```sh
-npm run bridge
-```
-
-The extension writes the latest read-only snapshot to
-`runtime/latest-snapshot.json` through a localhost-only bridge.
