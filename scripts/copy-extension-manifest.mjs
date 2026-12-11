@@ -9,3 +9,7 @@ await cp("extension/manifest.json", "dist/manifest.json");
 const contentScriptPath = "dist/extension/content-script.js";
 const contentScript = await readFile(contentScriptPath, "utf8");
 await writeFile(contentScriptPath, contentScript.replace(/\nexport \{\};\s*$/, "\n"));
+
+const serviceWorkerPath = "dist/extension/service-worker.js";
+const serviceWorker = await readFile(serviceWorkerPath, "utf8");
+await writeFile(serviceWorkerPath, serviceWorker.replace(/\nexport \{\};\s*$/, "\n"));

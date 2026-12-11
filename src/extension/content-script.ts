@@ -12,6 +12,12 @@ const snapshot = {
   sessionStorageKeys,
 };
 
+declare const chrome: {
+  runtime: {
+    sendMessage: (message: unknown, callback?: (response?: unknown) => void) => void;
+  };
+};
+
 console.info("[pokecatch-agent] content script loaded", {
   url: snapshot.url,
   title: snapshot.title,
@@ -21,10 +27,8 @@ console.info("[pokecatch-agent] content script loaded", {
   proposedAction: { type: "inspect" },
 });
 
-void fetch("http://127.0.0.1:8765/snapshot", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(snapshot),
-}).catch((error: unknown) => {
-  console.warn("[pokecatch-agent] local bridge unavailable", error);
+chrome.runtime.sendMessage({ type: "snapshot", snapshot }, (response) => {
+  if (response && typeof response === "object" && "error" in response) {
+    console.warn("[pokecatch-agent] local bridge unavailable", response);
+  }
 });
