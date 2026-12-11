@@ -27,3 +27,12 @@ npm start
 To load the read-only Chrome probe, open `chrome://extensions`, enable
 Developer mode, choose **Load unpacked**, and select the generated `dist/`
 folder. The extension is restricted to `https://pokecatch-online.app/*`.
+
+To save inspection snapshots locally, run this in another terminal:
+
+```sh
+npm run bridge
+```
+
+The extension writes the latest read-only snapshot to
+`runtime/latest-snapshot.json` through a localhost-only bridge.
