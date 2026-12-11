@@ -7,6 +7,23 @@ export type AgentAction =
 
 export interface GameState {
   location?: string;
+  currency?: number;
+  progression?: {
+    region?: string;
+    chapter?: number;
+    step?: number;
+    totalSteps?: number;
+    percent?: number;
+  };
+  pokedex?: {
+    registered?: number;
+    total?: number;
+  };
+  observedLevels?: number[];
+  environment?: {
+    weather?: string;
+    timeOfDay?: string;
+  };
   player?: {
     health?: number;
     maxHealth?: number;

@@ -43,6 +43,18 @@ export function parseGameState(observation: PageObservation): GameState {
     };
   }
 
+  const levels = [...text.matchAll(/\bLv\.(\d+)/g)].map((match) => Number(match[1]));
+  if (levels.length > 0) state.observedLevels = levels;
+
+  const weather = text.match(/(?:⛈️\s*)?(雷暴|晴天|下雨|暴雨|Thunderstorm|Sunny|Rain)/i);
+  const timeOfDay = text.match(/(?:☀️\s*)?(白天|夜晚|Day|Night)/i);
+  if (weather?.[1] || timeOfDay?.[1]) {
+    state.environment = {
+      ...(weather?.[1] ? { weather: weather[1] } : {}),
+      ...(timeOfDay?.[1] ? { timeOfDay: timeOfDay[1] } : {}),
+    };
+  }
+
   return state;
 }
 
