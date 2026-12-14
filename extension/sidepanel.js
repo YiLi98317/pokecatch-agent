@@ -27,12 +27,6 @@ $("#captureToggle").addEventListener("change", async () => {
   await refresh();
 });
 
-$("#readTeam").addEventListener("click", async () => {
-  $("#teamMeta").textContent = "正在读取游戏队伍…";
-  const state = await send({ type: "READ_TEAM" });
-  if (state) render(state);
-});
-
 $("#rotationToggle").addEventListener("change", async () => {
   await send({ type: "SET_AUTO_LEVEL", enabled: $("#rotationToggle").checked });
   await refresh();
@@ -87,38 +81,40 @@ function render(state) {
   $("#runBadge").textContent = state.phase || "空闲";
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
   $("#message").textContent = state.message || (state.captureActive ? "正在运行，直到捕获目标或手动关闭。" : "自动捕捉已关闭。");
-  $("#stage").textContent = state.stage || "—";
-  $("#levelCap").textContent = state.levelCap ? `Lv.${state.levelCap}` : "—";
-  $("#progress").textContent = state.progress ? `${state.progress.step}/${state.progress.total} 步${state.progress.percent == null ? "" : ` · ${state.progress.percent}%`}` : "—";
-  $("#activity").textContent = state.activity || "—";
   $("#cycle").textContent = state.cycleStrategy || "—";
   $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
-  renderTeam(state.team);
+  renderQueue(state.pendingTeamSwaps || []);
   renderEvents(state.events || []);
   $("#raw").textContent = JSON.stringify(state.raw || {}, null, 2);
   renderConnection();
 }
 
-function renderTeam(team) {
-  const node = $("#team");
+function renderQueue(swaps) {
+  const node = $("#queue");
   node.replaceChildren();
-  $("#teamMeta").textContent = team?.teamNumber
-    ? `队伍 ${team.teamNumber}${team.averageLevel ? ` · 平均等级 Lv.${team.averageLevel}` : ""}`
-    : "读取游戏中的队伍信息后显示在这里。";
-  for (const member of team?.roster || []) {
-    const card = document.createElement("div");
-    card.className = "member";
-    const name = document.createElement("strong");
-    name.textContent = member.name;
-    const level = document.createElement("span");
-    level.textContent = `Lv.${member.level}${member.move ? ` · ${member.move}` : ""}`;
-    card.append(name, level);
-    node.append(card);
+  for (const swap of swaps) {
+    const item = document.createElement("div");
+    item.className = "queue-item";
+    const pair = document.createElement("div");
+    pair.className = "queue-pair";
+    const outgoing = document.createElement("strong");
+    outgoing.textContent = `${swap.from || "未知宝可梦"} Lv.${swap.fromLevel ?? "?"}`;
+    const arrow = document.createElement("span");
+    arrow.className = "muted";
+    arrow.textContent = "→";
+    const incoming = document.createElement("strong");
+    incoming.textContent = `${swap.to || "未知宝可梦"} Lv.${swap.toLevel ?? "?"}`;
+    pair.append(outgoing, arrow, incoming);
+    const timing = document.createElement("small");
+    timing.className = "muted";
+    timing.textContent = "下一个宝可梦中心生效";
+    item.append(pair, timing);
+    node.append(item);
   }
   if (!node.children.length) {
-    const empty = document.createElement("span");
+    const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = "暂无队伍信息。";
+    empty.textContent = "暂无待生效替换。";
     node.append(empty);
   }
 }

@@ -7,13 +7,20 @@
   let stopCapture = false;
   let loopPromise = null;
   let lastEventKey = "";
-  let teamReadAt = 0;
   let ownsStageCycle = false;
   let lastRawSavedAt = 0;
   let rotationBusy = false;
-  let lastRotationAt = 0;
+  let lastRotationKey = "";
   let rotationBlocked = false;
   let capturePreparing = false;
+  let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
+  let cachedCapStage = "";
+  let cachedLevelCap = null;
+
+  document.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("button[data-screen]") : null;
+    if (button?.dataset.screen) lastKnownScreen = button.dataset.screen;
+  }, true);
 
   chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], pokeCatchRaw: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [] }, (stored) => {
     state.target = stored.target === "Beedrill" ? "大针蜂" : String(stored.target || "大针蜂");
@@ -24,7 +31,6 @@
     state.pendingTeamSwaps = Array.isArray(stored.pendingTeamSwaps) ? stored.pendingTeamSwaps : [];
     state.rotationStatus = state.autoLevelEnabled ? rotationStatusText() : "已关闭。";
     refreshState();
-    if (state.autoLevelEnabled) rotateCappedMembers();
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -44,22 +50,14 @@
       sendResponse(snapshot());
       return false;
     }
-    if (message?.type === "READ_TEAM") {
-      state.team = null;
-      teamReadAt = 0;
-      readTeamOnce().then(() => sendResponse(snapshot())).catch((error) => {
-        state.message = error instanceof Error ? error.message : String(error);
-        sendResponse(snapshot());
-      });
-      return true;
-    }
     if (message?.type === "SET_AUTO_LEVEL") {
       state.autoLevelEnabled = Boolean(message.enabled);
       if (state.autoLevelEnabled) rotationBlocked = false;
-      state.rotationStatus = state.autoLevelEnabled ? "正在检查当前关卡等级上限…" : rotationStatusText();
+      lastRotationKey = "";
+      state.rotationStatus = state.autoLevelEnabled ? "正在读取队伍等级…" : rotationStatusText();
       chrome.storage.local.set({ autoLevelTeamEnabled: state.autoLevelEnabled });
-      if (state.autoLevelEnabled) rotateCappedMembers();
-      publish();
+      if (state.autoLevelEnabled) refreshState();
+      else publish();
       sendResponse(snapshot());
       return false;
     }
@@ -120,10 +118,11 @@
     state.progress = progressMatch ? { step: Number(progressMatch[1]), total: Number(progressMatch[2]), percent: progressMatch[3] ? Number(progressMatch[3]) : null } : null;
     state.activity = activityLine || encounter?.[1]?.trim() || (state.captureActive ? "遭遇战之间" : null);
     state.cycleStrategy = cycleStages.length === 1 ? `每轮重复：${cycleStages[0]}` : cycleStages.length > 1 ? `按顺序循环 ${cycleStages.length} 个关卡` : "未选择循环关卡";
-    const team = readVisibleTeam(lines);
+    const team = readProgressTeam() || readVisibleTeam(lines);
     if (team) state.team = team;
     if (state.pendingTeamSwaps.length && /宝可梦中心/.test(text)) {
       state.pendingTeamSwaps = [];
+      lastRotationKey = "";
       chrome.storage.local.set({ pendingTeamSwaps: [] });
     }
     if (state.pendingTeamSwaps.length) state.rotationStatus = rotationStatusText();
@@ -143,6 +142,7 @@
       chrome.storage.local.set({ pokeCatchRaw: state.rawObservations });
     }
     publish();
+    if (state.autoLevelEnabled) checkVisibleRosterForCap(team);
   }
 
   function stageFromHeader(text) {
@@ -163,6 +163,35 @@
     return { teamNumber, averageLevel: Number(lines[averageIndex].match(/\d+/)?.[0] || 0), roster };
   }
 
+  function readProgressTeam() {
+    const rail = document.querySelector("#team-rail");
+    if (!rail) return null;
+    const roster = [...rail.children].map((element) => {
+      const text = element.innerText || element.textContent || "";
+      const level = Number(text.match(/Lv\.(\d+)/)?.[1] || 0);
+      const name = (element.getAttribute("aria-label") || element.getAttribute("title") || text)
+        .split(/\n|\s*[—–-]\s*点击/)[0]
+        .replace(/\s+/g, " ")
+        .trim();
+      return { name: name || "未知宝可梦", level, move: null };
+    }).filter((member) => member.level > 0);
+    if (!roster.length) return null;
+    const averageLevel = Math.round(roster.reduce((sum, member) => sum + member.level, 0) / roster.length);
+    return { teamNumber: null, averageLevel, roster };
+  }
+
+  function checkVisibleRosterForCap(team) {
+    const cap = state.levelCap;
+    if (!cap || !team?.roster?.length) return;
+    const pendingNames = new Set(state.pendingTeamSwaps.map((swap) => swap.from));
+    const capped = team.roster.filter((member) => member.level >= cap && !pendingNames.has(member.name));
+    if (!capped.length) return;
+    const key = `${state.stage || ""}:${cap}:${capped.map((member) => `${member.name}:${member.level}`).sort().join(",")}`;
+    if (key === lastRotationKey) return;
+    lastRotationKey = key;
+    void rotateCappedMembers(cap);
+  }
+
   function getTargetStatus(target) {
     const names = aliases[target] || [target];
     const entry = [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
@@ -178,7 +207,6 @@
     await setBlackScreenNever();
     clickNav(/^进度$/);
     await sleep(700);
-    await readTeamOnce();
     const stageRow = document.querySelector(".mp-row.current");
     if (!stageRow) throw new Error("在进度页面中找不到当前关卡。");
     stageRow.click();
@@ -223,18 +251,6 @@
     publish();
   }
 
-  async function readTeamOnce() {
-    if (state.team && Date.now() - teamReadAt < 30_000) return;
-    const previousScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
-    document.querySelector('button[data-screen="team"]')?.click();
-    await sleep(500);
-    state.team = readTeamFromPanel();
-    teamReadAt = Date.now();
-    if (previousScreen && previousScreen !== "team") document.querySelector(`button[data-screen="${CSS.escape(previousScreen)}"]`)?.click();
-    await sleep(500);
-    publish();
-  }
-
   function readTeamFromPanel() {
     const roster = [...document.querySelectorAll("#team-slots .slot.filled")].map((element) => {
       const match = (element.querySelector(".lv")?.textContent || "").match(/Lv\.(\d+)(?:\s*[·•]\s*(.+))?/);
@@ -250,28 +266,28 @@
   }
 
   function currentLevelCap() {
+    const stage = document.querySelector(".mp-row.current .t b")?.textContent?.trim() || state.stage || "";
+    if (stage && stage === cachedCapStage && cachedLevelCap) return cachedLevelCap;
     const match = (document.body?.innerText || "").match(/Lv\.\s*\d+\s*[–—-]\s*(\d+)/);
-    return match ? Number(match[1]) : null;
+    const cap = match ? Number(match[1]) : null;
+    if (stage && cap) {
+      cachedCapStage = stage;
+      cachedLevelCap = cap;
+    }
+    return cap;
   }
 
   function rotationStatusText() {
     const count = state.pendingTeamSwaps.length;
-    if (count) return `已排入 ${count} 项队伍替换，将在下一个宝可梦中心生效。${state.autoLevelEnabled ? "自动练级轮换正在监测。" : "自动练级轮换已关闭。"}`;
-    return state.autoLevelEnabled ? "正在监测队员是否达到当前关卡上限。" : "已关闭。";
+    if (count) return `已编辑 ${count} 项队伍替换，阵容将在下一个宝可梦中心生效。`;
+    return state.autoLevelEnabled ? "根据主页面队伍等级等待轮换时机。" : "已关闭。";
   }
 
-  async function rotateCappedMembers() {
-    if (!state.autoLevelEnabled || rotationBusy || capturePreparing || rotationBlocked || Date.now() - lastRotationAt < 2_000) return;
+  async function rotateCappedMembers(cap) {
+    if (!state.autoLevelEnabled || rotationBusy || capturePreparing || rotationBlocked || !cap) return;
     rotationBusy = true;
-    lastRotationAt = Date.now();
-    const previousScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
+    const previousScreen = currentScreen();
     try {
-      const cap = currentLevelCap();
-      if (!cap) {
-        state.rotationStatus = "等待读取当前关卡等级上限。";
-        publish();
-        return;
-      }
       state.rotationStatus = `正在检查是否有队员达到 Lv.${cap}…`;
       publish();
       const teamButton = document.querySelector('button[data-screen="team"]');
@@ -280,8 +296,13 @@
         publish();
         return;
       }
+      if (!previousScreen) {
+        state.rotationStatus = "未能识别当前页面，已跳过队伍检查以避免切换页面。";
+        publish();
+        return;
+      }
       teamButton.click();
-      await sleep(450);
+      await sleep(350);
 
       const teamSlots = [...document.querySelectorAll("#team-slots .slot.filled")].map((element) => {
         const match = (element.querySelector(".lv")?.textContent || "").match(/Lv\.(\d+)/);
@@ -297,9 +318,8 @@
         return { uid: element.dataset.uid || "", name: match?.[1] || "未知宝可梦", level: Number(match?.[2] || 0) };
       }).filter((member) => member.uid && member.level > 0 && member.level < cap)
         .sort((a, b) => b.level - a.level);
-      state.team = readTeamFromPanel();
-      teamReadAt = Date.now();
-      const capped = teamSlots.filter((member) => member.uid && member.level >= cap);
+      const pendingNames = new Set(state.pendingTeamSwaps.map((swap) => swap.from));
+      const capped = teamSlots.filter((member) => member.uid && member.level >= cap && !pendingNames.has(member.name));
       if (!capped.length) {
         state.rotationStatus = state.pendingTeamSwaps.length ? rotationStatusText() : `当前队伍没有 Lv.${cap} 的队员。`;
         publish();
@@ -322,7 +342,14 @@
         if (!source || !destination) throw new Error("队伍或电脑中的宝可梦位置已变化，无法继续替换。");
         const succeeded = await dragPokemon(source, destination, incoming.uid, outgoing.index);
         if (!succeeded) throw new Error(`无法将${incoming.name}加入队伍。为避免误操作，轮换已暂停。`);
-        state.pendingTeamSwaps.push({ from: outgoing.name, to: incoming.name, at: new Date().toISOString() });
+        state.pendingTeamSwaps.push({
+          from: outgoing.name,
+          fromLevel: outgoing.level,
+          to: incoming.name,
+          toLevel: incoming.level,
+          uid: outgoing.uid,
+          at: new Date().toISOString(),
+        });
         chrome.storage.local.set({ pendingTeamSwaps: state.pendingTeamSwaps });
         state.events.push({
           at: new Date().toISOString(),
@@ -332,7 +359,6 @@
         });
         state.events = state.events.slice(-100);
         chrome.storage.local.set({ pokeCatchEvents: state.events });
-        state.team = readTeamFromPanel();
         state.rotationStatus = rotationStatusText();
         publish();
       }
@@ -341,11 +367,23 @@
       rotationBlocked = true;
       state.rotationStatus = `轮换已暂停：${error instanceof Error ? error.message : String(error)}`;
     } finally {
-      if (previousScreen && previousScreen !== "team") {
-        document.querySelector(`button[data-screen="${CSS.escape(previousScreen)}"]`)?.click();
-      }
+      await restoreScreen(previousScreen);
       rotationBusy = false;
       publish();
+    }
+  }
+
+  function currentScreen() {
+    return lastKnownScreen || document.querySelector("button[data-screen].active")?.dataset.screen || "";
+  }
+
+  async function restoreScreen(screen) {
+    if (!screen || screen === "team") return;
+    const button = document.querySelector(`button[data-screen="${CSS.escape(screen)}"]`);
+    if (!button || !isVisible(button)) return;
+    if (currentScreen() !== screen) {
+      button.click();
+      await sleep(250);
     }
   }
 
@@ -469,8 +507,5 @@
   function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
   setInterval(refreshState, 1000);
-  setInterval(() => {
-    if (state.autoLevelEnabled && Date.now() - lastRotationAt >= 15_000) rotateCappedMembers();
-  }, 3000);
   refreshState();
 })();
