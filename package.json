@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "observe": "node dist/observer.js",
     "observe:start": "node dist/observer.js --bootstrap",
+    "capture": "node dist/capture.js",
     "start": "node dist/index.js",
     "test": "node --test"
   },
