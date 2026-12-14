@@ -1,0 +1,14 @@
+---
+description: Bounded retries and user escalation for browser automation
+alwaysApply: true
+---
+
+# Browser Automation Retry Policy
+
+- Retry the same blocked or failed browser action at most 3 times.
+- Do not repeat retries when the failure mode is unchanged.
+- After the third failed attempt, stop the automation and ask the user what they see or what action to take.
+- Treat a timeout, intercepted click, unexpected modal, stale page state, or repeated navigation failure as a blocked action.
+- Prefer collecting diagnostics once—current URL, visible text, console errors, and screenshot if needed—before asking the user.
+- Do not bypass a blocked action with force-clicks or alternate selectors more than 3 total attempts unless the user explicitly instructs otherwise.
+- Waiting for a clearly running auto-process is not a retry and may continue within its declared timeout.
