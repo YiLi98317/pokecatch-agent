@@ -14,6 +14,9 @@ metadata, visible text, console errors, and failed network responses, and writes
 compact JSON to `runtime/observer-snapshot.json`. It does not click, type,
 navigate after startup, call game APIs, or write browser storage.
 
+State changes are also appended to `runtime/observer-history.ndjson` so the
+auto-battle loop can be analyzed as a timeline.
+
 ## Development
 
 ```sh

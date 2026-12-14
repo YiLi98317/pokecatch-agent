@@ -1,13 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
+import { parseGameState } from "./core/state-parser.js";
 
 const gameUrl = "https://pokecatch-online.app/";
 const profileDir = ".local/pokecatch-observer-profile";
 const snapshotPath = "runtime/observer-snapshot.json";
+const historyPath = "runtime/observer-history.ndjson";
 
 const consoleErrors: string[] = [];
 const pageErrors: string[] = [];
 const failedResponses: string[] = [];
+let previousVisibleText = "";
 
 await mkdir("runtime", { recursive: true });
 
@@ -46,12 +49,31 @@ const capture = async (): Promise<void> => {
     localStorageKeys: Object.keys(localStorage).sort(),
     sessionStorageKeys: Object.keys(sessionStorage).sort(),
   }));
+  const state = parseGameState(snapshot);
+  const changedLines = getNewLines(previousVisibleText, snapshot.visibleText);
+  previousVisibleText = snapshot.visibleText;
+
+  if (changedLines.length > 0) {
+    await appendFile(
+      historyPath,
+      `${JSON.stringify({ capturedAt: snapshot.capturedAt, state, changedLines })}\n`,
+    );
+  }
 
   await writeFile(
     snapshotPath,
-    `${JSON.stringify({ ...snapshot, consoleErrors, pageErrors, failedResponses }, null, 2)}\n`,
+    `${JSON.stringify({ ...snapshot, state, consoleErrors, pageErrors, failedResponses }, null, 2)}\n`,
   );
 };
+
+function getNewLines(previous: string, current: string): string[] {
+  const previousLines = new Set(previous.split("\n").map((line) => line.trim()).filter(Boolean));
+  return current
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 1 && !previousLines.has(line))
+    .slice(-20);
+}
 
 await capture();
 const interval = setInterval(() => void capture(), 1_000);
