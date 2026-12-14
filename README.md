@@ -24,3 +24,6 @@ npm install
 npm run build
 npm run observe
 ```
+
+Use `npm run observe:start` to reopen the isolated profile and automatically
+click only **Continue / 继续** when it is present. It never starts a new game.

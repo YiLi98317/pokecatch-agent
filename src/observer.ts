@@ -5,6 +5,7 @@ import { parseGameState } from "./core/state-parser.js";
 const gameUrl = "https://pokecatch-online.app/";
 const profileDir = ".local/pokecatch-observer-profile";
 const snapshotPath = "runtime/observer-snapshot.json";
+const bootstrap = process.argv.includes("--bootstrap");
 const historyPath = "runtime/observer-history.ndjson";
 
 const consoleErrors: string[] = [];
@@ -22,6 +23,8 @@ const context = await chromium.launchPersistentContext(profileDir, {
 const page = context.pages()[0] ?? (await context.newPage());
 attachDiagnostics(page);
 await page.goto(gameUrl, { waitUntil: "domcontentloaded" });
+
+if (bootstrap) await continueExistingRun(page);
 
 console.log(`Read-only observer opened ${gameUrl}`);
 console.log(`Separate browser profile: ${profileDir}`);
@@ -96,4 +99,17 @@ function attachDiagnostics(currentPage: Page): void {
       failedResponses.push(`${response.status()} ${response.url()}`);
     }
   });
+}
+
+async function continueExistingRun(currentPage: Page): Promise<void> {
+  const continueButton = currentPage
+    .getByText(/^(继续|Continue)$/)
+    .first();
+
+  if (await continueButton.isVisible().catch(() => false)) {
+    await continueButton.click();
+    console.log("Bootstrap: continued the existing isolated run");
+  } else {
+    console.log("Bootstrap: no Continue button found; left the page unchanged");
+  }
 }
