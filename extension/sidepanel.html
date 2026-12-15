@@ -34,21 +34,38 @@
       </dl>
     </section>
 
-    <section>
-      <h2>队伍轮换队列</h2>
+    <details class="automation-section" open>
+      <summary>自动化</summary>
       <div class="rotation-control">
         <div class="rotation-label">
           <label for="rotationToggle"><strong>自动练级轮换</strong></label>
-          <details class="info-help">
-            <summary aria-label="自动练级轮换说明" title="自动练级轮换说明">i</summary>
-            <p>队员达到等级上限后，换入电脑中等级最高的未满级宝可梦。替换将在下一个宝可梦中心生效。</p>
-          </details>
+          <span class="info-help" tabindex="0" aria-label="自动练级轮换说明">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <span class="help-text" role="tooltip">队员达到等级上限后，换入电脑中等级最高的未满级宝可梦。替换将在下一个宝可梦中心生效。</span>
+          </span>
         </div>
         <input id="rotationToggle" type="checkbox" role="switch">
       </div>
       <p id="rotationStatus" class="muted">暂无待生效替换。</p>
       <div id="queue" class="queue"></div>
-    </section>
+      <div class="berry-controls">
+        <div class="berry-toggle-row">
+          <div class="rotation-label">
+            <strong>自动吃树果</strong>
+            <span class="info-help" tabindex="0" aria-label="自动吃树果说明">
+              <span class="info-icon" aria-hidden="true">i</span>
+              <span class="help-text" role="tooltip">经验和金钱加成到期后自动续用。其他加成可单独启用。通过冒险页面的消耗品按钮使用树果。</span>
+            </span>
+          </div>
+          <input id="berryToggle" type="checkbox" role="switch" aria-label="自动吃树果">
+        </div>
+        <p id="berryStatus" class="muted">已关闭。</p>
+        <details class="berry-details">
+          <summary>树果加成设置</summary>
+          <div id="berryRows" class="berry-rows"></div>
+        </details>
+      </div>
+    </details>
 
     <section>
       <div class="section-heading">

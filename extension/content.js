@@ -17,7 +17,29 @@
     unova: [66, [18, 22, 27, 32, 38, 43, 48, 55, 58, 63, 70, 83, 88, 93, 95, 100, 100, 100]],
     kalos: [84, [18, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 83, 88, 93, 95, 100, 100]],
   };
+  // Buff families and item keys from the game's BUFF_BERRIES configuration.
+  const berryFamilies = [
+    { family: "xp", name: "经验加成", key: "pinap-berry", label: "凰梨果", effect: "EXP ×1.25", required: true },
+    { family: "money", name: "金钱加成", key: "lansat-berry", label: "兰萨果", effect: "金钱 ×1.25", required: true },
+    { family: "shiny", name: "异色加成", key: "starf-berry", label: "Starf", effect: "异色概率 ×2" },
+    { family: "capture", name: "捕获加成", key: "golden-razz-berry", fallback: "razz-berry", label: "Golden Razz / Razz", effect: "捕获 ×1.5 / ×1.25" },
+    { family: "dex", name: "未捕获图鉴", key: "enigma-berry", label: "Enigma", effect: "未捕获遭遇权重 ×3" },
+    { family: "rare", name: "稀有度调整", key: "nanab-berry", label: "Nanab", effect: "稀有遭遇权重 ×2" },
+    { family: "rare", name: "罕见度调整", key: "bluk-berry", label: "Bluk", effect: "罕见遭遇权重 ×2" },
+    { family: "rare", name: "普通遭遇", key: "cheri-berry", label: "樱子果", effect: "仅普通遭遇" },
+    { family: "roam", name: "漫游加成", key: "rowap-berry", label: "Rowap", effect: "漫游时长 ×2" },
+    { family: "horde", name: "群聚加成", key: "pomeg-berry", label: "Pomeg", effect: "群聚概率 ×2" },
+  ];
   const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
+  state.berryAutomation = { enabled: false, optional: [], rows: [], status: "已关闭。" };
+  let berrySettings = { enabled: false, optional: [] };
+  let berryLastAttempt = 0;
+  let berryWakeTimer = null;
+  let berryPending = null;
+  let berryPreviousScreen = null;
+  let berryNavigating = false;
+  let berryOpenedPanel = false;
+  let berryNavigationFailed = false;
   let storageReady = false;
   let stopCapture = false;
   let loopPromise = null;
@@ -48,7 +70,9 @@
   });
   refreshSavedGameCache();
 
-  try { chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [] }, (stored) => {
+  try { chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [], berrySettings: { enabled: false, optional: [] } }, (stored) => {
+    berrySettings = { enabled: Boolean(stored.berrySettings?.enabled), optional: Array.isArray(stored.berrySettings?.optional) ? stored.berrySettings.optional : [] };
+    updateBerryAutomation();
     state.target = stored.target === "Beedrill" ? "大针蜂" : String(stored.target || "大针蜂");
     safeStorageSet({ target: state.target });
     state.events = Array.isArray(stored.pokeCatchEvents)
@@ -86,6 +110,25 @@
       if (state.captureActive) { sendResponse(snapshot()); return false; }
       state.target = String(message.target || "大针蜂").trim();
       safeStorageSet({ target: state.target });
+      sendResponse(snapshot());
+      return false;
+    }
+    if (message?.type === "SET_BERRIES") {
+      const allowed = new Set(berryFamilies.filter((b) => !b.required).map((b) => b.key));
+      berryNavigationFailed = false;
+      if (berryPending && Date.now() - berryLastAttempt >= 30000) berryPending = null;
+      berrySettings = { enabled: Boolean(message.enabled), optional: [...new Set((Array.isArray(message.optional) ? message.optional : []).filter((key) => allowed.has(key)))] };
+      const rareKeys = new Set(berryFamilies.filter((b) => b.family === "rare").map((b) => b.key));
+      let rareSelected = false;
+      berrySettings.optional = berrySettings.optional.filter((key) => {
+        if (!rareKeys.has(key)) return true;
+        if (rareSelected) return false;
+        rareSelected = true;
+        return true;
+      });
+      safeStorageSet({ berrySettings });
+      updateBerryAutomation();
+      publish();
       sendResponse(snapshot());
       return false;
     }
@@ -148,6 +191,8 @@
       cachedBattle = saved?.adv?.battle || null;
       cachedSavedLoops = Array.isArray(saved?.adv?.loops) ? saved.adv.loops.map(String) : null;
       cachedSavedGame = saved && Array.isArray(saved.team) && Array.isArray(saved.mons) ? {
+        items: saved.items && typeof saved.items === "object" ? saved.items : null,
+        buffs: saved.buffs && typeof saved.buffs === "object" ? saved.buffs : null,
         chapter: saved.adv?.chapter ?? null,
         unlocked: Number.isInteger(saved.adv?.unlocked) ? saved.adv.unlocked : null,
         runs: saved.adv?.runs ?? 0,
@@ -243,6 +288,7 @@
       if (state.pendingTeamSwaps.length) state.rotationStatus = rotationStatusText();
       else state.rotationStatus = rotationStatusText();
     }
+    updateBerryAutomation();
     state.savedLoopKeys = savedLoopKeys;
     publish();
   }
@@ -322,6 +368,157 @@
     return { teamNumber: null, averageLevel, roster };
   }
 
+  function scheduleBerryWake(at) {
+    if (berryWakeTimer !== null) clearTimeout(berryWakeTimer);
+    berryWakeTimer = null;
+    if (!berrySettings.enabled || !Number.isFinite(at)) return;
+    berryWakeTimer = setTimeout(() => {
+      berryWakeTimer = null;
+      updateBerryAutomation();
+      publish();
+    }, Math.max(1, Math.min(at - Date.now(), 2147483647)));
+  }
+
+  function updateBerryAutomation() {
+    // Recalculate from absolute save timestamps after every relevant change.
+    scheduleBerryWake(null);
+    const saved = cachedSavedGame;
+    const now = Date.now();
+    const rows = berryFamilies.map((berry) => {
+      const active = saved?.buffs?.[berry.family];
+      const until = Number(active?.until) || 0;
+      const matching = active?.key === berry.key || Boolean(berry.fallback && active?.key === berry.fallback);
+      return {
+        ...berry, enabled: Boolean(berry.required || berrySettings.optional.includes(berry.key)),
+        quantity: saved?.items ? Number(saved.items[berry.key]) || 0 : null,
+        fallbackQuantity: berry.fallback && saved?.items ? Number(saved.items[berry.fallback]) || 0 : 0,
+        activeKey: until > now ? active?.key : null,
+        until: until > now ? until : 0,
+        matching: until > now && matching,
+      };
+    });
+    state.berryAutomation = {
+      enabled: berrySettings.enabled, optional: [...berrySettings.optional], rows,
+      status: !berrySettings.enabled ? "已关闭。" : !saved?.items || !saved?.buffs ? "等待读取游戏存档。" : "自动维持已启用的加成，耗尽后暂停。",
+    };
+    if (!berrySettings.enabled) {
+      void restoreBerryScreen();
+      return;
+    }
+    if (!storageReady || !saved?.items || !saved?.buffs) return;
+    const expirations = rows.filter((row) => row.enabled && row.until > now).map((row) => row.until);
+    if (expirations.length) scheduleBerryWake(Math.min(...expirations));
+    if (rotationBusy || capturePreparing || berryNavigating) return;
+    // Consume at most one berry per pass. Wait for the game to save before
+    // attempting another click, including when the UI fails to respond.
+    if (berryPending) {
+      const quantity = Number(saved.items[berryPending.key]) || 0;
+      const buff = saved.buffs[berryPending.family];
+      if (quantity < berryPending.quantity || (buff?.key === berryPending.key && Number(buff.until) > now)) {
+        berryPending = null;
+      } else {
+        const confirmationDeadline = berryLastAttempt + 30000;
+        state.berryAutomation.status = now >= confirmationDeadline
+          ? "使用未确认，请关闭并重新开启自动吃树果以重试。"
+          : "正在使用树果，等待游戏存档确认。";
+        if (now < confirmationDeadline) scheduleBerryWake(Math.min(confirmationDeadline, ...expirations));
+        else void restoreBerryScreen();
+        return;
+      }
+    }
+    const row = rows.find((b) => b.enabled && !b.activeKey && (b.quantity > 0 || b.fallbackQuantity > 0));
+    if (!row) {
+      void restoreBerryScreen();
+      return;
+    }
+    const key = row.quantity > 0 ? row.key : row.fallback;
+    const button = document.querySelector('.bag-cell.berry[data-k="' + CSS.escape(key) + '"]');
+    if (!button || !isVisible(button) || button.disabled) {
+      if (berryNavigationFailed) {
+        state.berryAutomation.status = "无法打开消耗品，请检查游戏页面并重新开启自动吃树果。";
+        return;
+      }
+      state.berryAutomation.status = "正在寻找冒险页面的消耗品。";
+      if (!berryPreviousScreen && currentScreen() !== "adventure") {
+        void openBerryScreen();
+      } else {
+        const head = document.querySelector(".bag-box .zone-head");
+        if (head?.getAttribute("aria-expanded") === "false" && isVisible(head)) {
+          berryOpenedPanel = true;
+          head.click();
+          queueMicrotask(updateBerryAutomation);
+        }
+      }
+      return;
+    }
+    berryLastAttempt = now;
+    berryPending = { key, family: row.family, quantity: Number(saved.items[key]) || 0 };
+    state.berryAutomation.status = "正在使用树果，等待游戏存档确认。";
+    scheduleBerryWake(Math.min(berryLastAttempt + 30000, ...expirations));
+    button.click();
+  }
+
+  async function openBerryScreen() {
+    const previous = currentScreen();
+    const button = document.querySelector('button[data-screen="adventure"]');
+    if (!previous || !button || !isVisible(button) || berryNavigating) return;
+    berryNavigating = true;
+    berryPreviousScreen = previous;
+    try {
+      button.click();
+      if (!await waitForGameElement(".bag-box", 3000)) berryNavigationFailed = true;
+    } finally {
+      berryNavigating = false;
+      if (berryNavigationFailed) await restoreBerryScreen();
+      updateBerryAutomation();
+      publish();
+    }
+  }
+
+  function waitForGameElement(selector, timeout) {
+    if (document.querySelector(selector)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector(selector)) finish(true);
+      });
+      const timer = setTimeout(() => finish(false), timeout);
+      function finish(found) {
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve(found);
+      }
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+  }
+
+  async function restoreBerryScreen() {
+    if (berryNavigating || (!berryPreviousScreen && !berryOpenedPanel)) return;
+    const previous = berryPreviousScreen;
+    berryPreviousScreen = null;
+    berryNavigating = true;
+    try {
+      if (currentScreen() === "adventure") {
+        if (berryOpenedPanel) {
+          const head = document.querySelector(".bag-box .zone-head");
+          if (head?.getAttribute("aria-expanded") === "true") head.click();
+        }
+        if (previous) await restoreScreen(previous);
+      }
+    } finally {
+      berryOpenedPanel = false;
+      berryNavigating = false;
+    }
+  }
+
+  // Browsers may delay timers in background tabs or while the device sleeps.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && storageReady) {
+      refreshSavedGameCache();
+      updateBerryAutomation();
+      if (berrySettings.enabled) publish();
+    }
+  });
+
   function checkRotationAtStep(savedGame) {
     if (!savedGame || savedGame.node === null || savedGame.chapter === null) return;
     if (rotationBusy || capturePreparing) return;
@@ -371,6 +568,7 @@
     state.stage = startedStage;
     startButton.click();
     capturePreparing = false;
+    updateBerryAutomation();
     state.phase = "运行中";
     state.message = `正在运行${state.stage || "当前关卡"}，捕获${state.target}或手动关闭后停止。请手动确认黑屏计时设为“从不”。`;
     publish();
@@ -441,7 +639,7 @@
   }
 
   async function rotateCappedMembers(cap, cappedUids) {
-    if (!state.autoLevelEnabled || rotationBusy || capturePreparing || rotationBlocked || !cap) return;
+    if (!state.autoLevelEnabled || rotationBusy || capturePreparing || berryNavigating || berryPreviousScreen || berryOpenedPanel || (berrySettings.enabled && berryPending && Date.now() - berryLastAttempt < 30000) || rotationBlocked || !cap) return;
     rotationBusy = true;
     const previousScreen = currentScreen();
     try {
@@ -536,6 +734,7 @@
     } finally {
       await restoreScreen(previousScreen);
       rotationBusy = false;
+      updateBerryAutomation();
       publish();
       if (state.autoLevelEnabled) checkRotationAtStep(readSavedGameState());
     }
@@ -556,7 +755,7 @@
   }
 
   async function restoreScreen(screen) {
-    if (!screen || screen === "team") return;
+    if (!screen) return;
     const button = document.querySelector(`button[data-screen="${CSS.escape(screen)}"]`);
     if (!button || !isVisible(button)) return;
     if (currentScreen() !== screen) {

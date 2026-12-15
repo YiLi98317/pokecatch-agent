@@ -28,6 +28,17 @@ $("#rotationToggle").addEventListener("change", async () => {
   await refresh();
 });
 
+$("#berryToggle").addEventListener("change", saveBerrySettings);
+
+async function saveBerrySettings() {
+  const optional = [...document.querySelectorAll("#berryRows input:checked")].map((input) => input.value);
+  const rarity = $("#rarityEnabled");
+  const rarityChoice = $("#rarityChoice");
+  if (rarity?.checked && rarityChoice?.value) optional.push(rarityChoice.value);
+  await send({ type: "SET_BERRIES", enabled: $("#berryToggle").checked, optional });
+  await refresh();
+}
+
 $("#clearEvents").addEventListener("click", async () => {
   await send({ type: "CLEAR_EVENTS" });
   await chrome.storage.local.set({ pokeCatchEvents: [] });
@@ -113,6 +124,7 @@ function render(state) {
   renderCycle(state.cycleStrategy || []);
   $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
   renderQueue(state.pendingTeamSwaps || []);
+  renderBerries(state.berryAutomation);
   renderEvents(state.events || []);
   renderConnection();
 }
@@ -162,6 +174,90 @@ function renderQueue(swaps) {
     item.append(pair, timing);
     node.append(item);
   }
+}
+
+function renderBerries(automation) {
+  if (!automation) return;
+  $("#berryToggle").checked = Boolean(automation.enabled);
+  $("#berryStatus").textContent = automation.status;
+  const container = $("#berryRows");
+  if (!container.children.length) {
+    for (const row of automation.rows.filter((entry) => entry.family !== "rare")) {
+      const item = document.createElement("div");
+      item.className = "berry-item";
+      item.dataset.key = row.key;
+      const heading = document.createElement("div");
+      heading.className = "berry-heading";
+      const title = document.createElement("strong");
+      title.textContent = row.name;
+      heading.append(title);
+      if (!row.required) {
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.setAttribute("role", "switch");
+        toggle.value = row.key;
+        toggle.setAttribute("aria-label", row.name);
+        toggle.addEventListener("change", saveBerrySettings);
+        heading.append(toggle);
+      }
+      const detail = document.createElement("small");
+      detail.className = "muted";
+      const status = document.createElement("small");
+      status.className = "muted";
+      item.append(heading, detail, status);
+      container.append(item);
+    }
+    const item = document.createElement("div");
+    item.className = "berry-item";
+    item.id = "rarityItem";
+    const heading = document.createElement("div");
+    heading.className = "berry-heading";
+    const title = document.createElement("strong");
+    title.textContent = "稀有度调整";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.setAttribute("role", "switch");
+    toggle.id = "rarityEnabled";
+    toggle.setAttribute("aria-label", "启用稀有度调整");
+    heading.append(title, toggle);
+    const select = document.createElement("select");
+    select.id = "rarityChoice";
+    select.setAttribute("aria-label", "选择稀有度树果");
+    for (const row of automation.rows.filter((entry) => entry.family === "rare")) {
+      const option = document.createElement("option");
+      option.value = row.key;
+      const tier = ({ "cheri-berry": "仅普通", "bluk-berry": "罕见 ×2", "nanab-berry": "稀有 ×2" })[row.key];
+      option.textContent = tier + " · " + row.label;
+      select.append(option);
+    }
+    const status = document.createElement("small");
+    status.className = "muted";
+    item.append(heading, select, status);
+    container.append(item);
+    toggle.addEventListener("change", saveBerrySettings);
+    select.addEventListener("change", saveBerrySettings);
+  }
+  const describe = (row) => {
+    const quantity = row.quantity == null ? "未知" : String(row.quantity) +
+      (row.fallback ? " / " + row.fallbackQuantity : "");
+    const minutes = Math.max(0, Math.ceil((row.until - Date.now()) / 60000));
+    return "背包 " + quantity + " · " +
+      (minutes ? (row.matching ? "生效中" : "同类加成生效中") + " · 剩余 " + minutes + " 分钟" : "未生效");
+  };
+  for (const row of automation.rows.filter((entry) => entry.family !== "rare")) {
+    const item = [...container.children].find((child) => child.dataset.key === row.key);
+    if (!item) continue;
+    const toggle = item.querySelector("input");
+    if (toggle) toggle.checked = row.enabled;
+    item.children[1].textContent = row.label + " · " + row.effect;
+    item.children[2].textContent = describe(row);
+  }
+  const rarity = automation.rows.filter((entry) => entry.family === "rare");
+  const selected = rarity.find((row) => row.enabled);
+  $("#rarityEnabled").checked = Boolean(selected);
+  if (selected) $("#rarityChoice").value = selected.key;
+  const chosen = rarity.find((row) => row.key === $("#rarityChoice").value);
+  if (chosen) $("#rarityItem small").textContent = chosen.effect + " · " + describe(chosen);
 }
 
 function renderEvents(events) {
