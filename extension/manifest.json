@@ -3,12 +3,18 @@
   "name": "宝可梦捕捉助手",
   "version": "0.1.0",
   "description": "为 Poke'Catch 提供可选自动化控制。",
-  "permissions": ["storage", "sidePanel"],
+  "permissions": ["storage", "sidePanel", "scripting"],
   "host_permissions": ["https://pokecatch-online.app/*"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "打开宝可梦捕捉助手" },
   "side_panel": { "default_path": "sidepanel.html" },
   "content_scripts": [
+    {
+      "matches": ["https://pokecatch-online.app/*"],
+      "js": ["save-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://pokecatch-online.app/*"],
       "js": ["content.js"],

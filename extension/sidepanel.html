@@ -21,8 +21,8 @@
       <label for="target">目标宝可梦</label>
       <input id="target" value="大针蜂" autocomplete="off">
       <label class="switch-row" for="captureToggle">
-        <span><strong>自动捕捉</strong><small>捕获目标或手动关闭后停止</small></span>
-        <input id="captureToggle" type="checkbox">
+        <span><strong>自动捕捉</strong><small>捕获目标或手动关闭后停止；黑屏计时请在游戏内手动设为“从不”</small></span>
+        <input id="captureToggle" type="checkbox" role="switch">
       </label>
       <p id="message" class="muted">自动捕捉已关闭。</p>
     </section>
@@ -36,17 +36,26 @@
 
     <section>
       <h2>队伍轮换队列</h2>
-      <label class="switch-row" for="rotationToggle">
-        <span><strong>自动练级轮换</strong><small>队员达到等级上限后，换入电脑中等级最高的未满级宝可梦</small></span>
-        <input id="rotationToggle" type="checkbox">
-      </label>
-      <p id="rotationStatus" class="muted">已关闭。</p>
-      <div id="queue" class="queue"><p class="muted">暂无待生效替换。</p></div>
+      <div class="rotation-control">
+        <div class="rotation-label">
+          <label for="rotationToggle"><strong>自动练级轮换</strong></label>
+          <details class="info-help">
+            <summary aria-label="自动练级轮换说明" title="自动练级轮换说明">i</summary>
+            <p>队员达到等级上限后，换入电脑中等级最高的未满级宝可梦。替换将在下一个宝可梦中心生效。</p>
+          </details>
+        </div>
+        <input id="rotationToggle" type="checkbox" role="switch">
+      </div>
+      <p id="rotationStatus" class="muted">暂无待生效替换。</p>
+      <div id="queue" class="queue"></div>
     </section>
 
     <section>
-      <h2>最近事件</h2>
-      <ol id="events"><li class="muted">暂无事件。</li></ol>
+      <div class="section-heading">
+        <h2>最近活动</h2>
+        <button id="clearEvents" type="button">清除</button>
+      </div>
+      <ul id="events"><li class="muted">暂无事件。</li></ul>
     </section>
 
     <details id="rawDetails">

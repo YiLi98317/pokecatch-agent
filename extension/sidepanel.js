@@ -2,6 +2,8 @@ const $ = (selector) => document.querySelector(selector);
 let activeTabId = null;
 let connected = false;
 let lastState = null;
+let reconnectPromise = null;
+let lastReconnectAt = 0;
 
 chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
   activeTabId = tabs[0]?.id ?? null;
@@ -32,6 +34,12 @@ $("#rotationToggle").addEventListener("change", async () => {
   await refresh();
 });
 
+$("#clearEvents").addEventListener("click", async () => {
+  await send({ type: "CLEAR_EVENTS" });
+  await chrome.storage.local.set({ pokeCatchEvents: [] });
+  renderEvents([]);
+});
+
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "POKECATCH_STATE" && (sender.tab?.id === activeTabId || sender.id === chrome.runtime.id)) {
     render(message.state);
@@ -45,8 +53,35 @@ async function send(message) {
   } catch {
     connected = false;
     renderConnection();
+    if (message?.type === "GET_STATE" && await reconnectContentScript()) {
+      try {
+        return await chrome.tabs.sendMessage(activeTabId, message);
+      } catch {}
+    }
     return null;
   }
+}
+
+async function reconnectContentScript() {
+  if (reconnectPromise) return reconnectPromise;
+  if (Date.now() - lastReconnectAt < 3000) return false;
+  lastReconnectAt = Date.now();
+  reconnectPromise = (async () => {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, world: "MAIN", files: ["save-bridge.js"] });
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId },
+        func: () => { delete window.__pokeCatchHelperLoaded; },
+      });
+      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files: ["content.js"] });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      reconnectPromise = null;
+    }
+  })();
+  return reconnectPromise;
 }
 
 async function refresh() {
@@ -81,12 +116,35 @@ function render(state) {
   $("#runBadge").textContent = state.phase || "空闲";
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
   $("#message").textContent = state.message || (state.captureActive ? "正在运行，直到捕获目标或手动关闭。" : "自动捕捉已关闭。");
-  $("#cycle").textContent = state.cycleStrategy || "—";
+  renderCycle(state.cycleStrategy || []);
   $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
   renderQueue(state.pendingTeamSwaps || []);
   renderEvents(state.events || []);
   $("#raw").textContent = JSON.stringify(state.raw || {}, null, 2);
   renderConnection();
+}
+
+function renderCycle(groups) {
+  const node = $("#cycle");
+  node.replaceChildren();
+  if (!groups.length) {
+    node.textContent = lastState?.raw?.savedLoopKeys === null ? "无法读取游戏存档" : "未选择循环关卡";
+    return;
+  }
+  for (const group of groups) {
+    const region = document.createElement("div");
+    region.className = "cycle-region";
+    const heading = document.createElement("strong");
+    heading.textContent = group.region;
+    const stages = document.createElement("ul");
+    for (const name of group.stages) {
+      const stage = document.createElement("li");
+      stage.textContent = name;
+      stages.append(stage);
+    }
+    region.append(heading, stages);
+    node.append(region);
+  }
 }
 
 function renderQueue(swaps) {
@@ -111,30 +169,37 @@ function renderQueue(swaps) {
     item.append(pair, timing);
     node.append(item);
   }
-  if (!node.children.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "暂无待生效替换。";
-    node.append(empty);
-  }
 }
 
 function renderEvents(events) {
   const node = $("#events");
   node.replaceChildren();
-  for (const event of [...events].reverse().slice(0, 30)) {
+  for (const event of [...events].filter(isRecentActivityEvent).reverse().slice(0, 30)) {
     const item = document.createElement("li");
     const time = event.at ? `${new Date(event.at).toLocaleTimeString()} · ` : "";
-    const progress = event.progress ? ` · ${event.progress.step}/${event.progress.total}` : "";
-    item.textContent = `${time}${event.stage || "游戏"}${progress}${event.activity ? ` · ${event.activity}` : ""}${event.targetStatus ? ` · ${event.targetStatus}` : ""}`;
+    const description = event.kind === "defeat"
+      ? `在${event.location || "未知关卡"}被击败`
+      : event.kind === "stage"
+        ? `开始新关卡：${event.location || "未知关卡"}`
+        : `${event.shiny ? "异色" : ""}${event.pokemon} · ${event.action === "encounter" ? "遭遇" : event.action === "failed" ? "未捕获" : "捕获"}`;
+    item.textContent = `${time}${description}`;
     node.append(item);
   }
   if (!node.children.length) {
     const empty = document.createElement("li");
     empty.className = "muted";
-    empty.textContent = "暂无事件。";
+    empty.textContent = "暂无活动记录。";
     node.append(empty);
   }
+}
+
+function isRecentActivityEvent(event) {
+  return Boolean(event && (
+    (event.kind === "wild" && typeof event.pokemon === "string" && (
+      event.action === "capture" || (event.shiny && ["encounter", "failed"].includes(event.action))
+    ))
+    || ["defeat", "stage"].includes(event.kind)
+  ));
 }
 
 function renderConnection() {
