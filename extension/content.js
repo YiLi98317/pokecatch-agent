@@ -173,9 +173,8 @@
     let changed = false;
     const remaining = [];
     for (const swap of state.pendingTeamSwaps) {
-      const hasUids = Boolean(swap.uid && swap.toUid);
-      const stillPlanned = hasUids && savedGame.team.includes(swap.toUid) && !savedGame.team.includes(swap.uid);
-      const replacementIsDeployed = hasUids && savedGame.road?.includes(swap.toUid) && !savedGame.road.includes(swap.uid);
+      const stillPlanned = Boolean(swap.toUid && savedGame.team.includes(swap.toUid) && (!swap.uid || !savedGame.team.includes(swap.uid)));
+      const replacementIsDeployed = Boolean(swap.toUid && savedGame.road?.includes(swap.toUid) && (!swap.uid || !savedGame.road.includes(swap.uid)));
       if (!stillPlanned || replacementIsDeployed) {
         changed = true;
         continue;
@@ -325,6 +324,7 @@
 
   function checkRotationAtStep(savedGame) {
     if (!savedGame || savedGame.node === null || savedGame.chapter === null) return;
+    if (rotationBusy || capturePreparing) return;
     const stepKey = `${savedGame.chapter}:${savedGame.runs}:${savedGame.node}`;
     if (stepKey === lastRotationStepKey) return;
     lastRotationStepKey = stepKey;
@@ -336,8 +336,9 @@
         const memberCap = member && levelCapForMember(savedGame, member);
         return memberCap && member.level >= memberCap && !pendingUids.has(member.uid);
       });
-    if (!capped.length) return;
-    void rotateCappedMembers(levelCapForMember(savedGame, capped[0]), new Set(capped.map((member) => member.uid)));
+    const hasEmptySlot = savedGame.team.length < 6;
+    if (!capped.length && !hasEmptySlot) return;
+    void rotateCappedMembers(cap, new Set(capped.map((member) => member.uid)));
   }
 
   function getTargetStatus(target) {
@@ -447,7 +448,7 @@
       state.rotationStatus = `正在检查是否有队员达到 Lv.${cap}…`;
       publish();
       const teamButton = document.querySelector('button[data-screen="team"]');
-      if (!teamButton || !isVisible(teamButton) || !document.querySelector("#team-slots") || !document.querySelector("#pc-grid")) {
+      if (!teamButton || !isVisible(teamButton)) {
         state.rotationStatus = "请先进入游戏存档。";
         publish();
         return;
@@ -459,60 +460,66 @@
       }
       teamButton.click();
       await sleep(350);
+      if (!document.querySelector("#team-slots") || !document.querySelector("#pc-grid")) {
+        throw new Error("无法读取队伍或电脑页面。");
+      }
 
       const savedGame = readSavedGameState();
       if (!savedGame) throw new Error("无法读取当前游戏存档。");
       const monsByUid = new Map(savedGame.mons.map((mon) => [mon.uid, mon]));
-
-      const teamSlots = [...document.querySelectorAll("#team-slots .slot.filled")].map((element) => {
-        const match = (element.querySelector(".lv")?.textContent || "").match(/Lv\.(\d+)/);
-        return {
-          uid: element.dataset.uid || element.dataset.teamUid || "",
-          name: element.querySelector(".name")?.textContent?.trim() || "未知宝可梦",
-          level: Number(match?.[1] || 0),
-          index: [...(element.parentElement?.children || [])].indexOf(element),
-        };
-      });
-      const boxed = [...document.querySelectorAll("#pc-grid .pc-cell[data-uid]")].map((element) => {
-        const match = (element.getAttribute("title") || "").match(/^(.*?)\s+Lv\.(\d+)/);
-        return { uid: element.dataset.uid || "", name: match?.[1] || "未知宝可梦", level: Number(match?.[2] || 0) };
-      }).filter((member) => {
-        const mon = monsByUid.get(member.uid);
-        const memberCap = mon && levelCapForMember(savedGame, mon);
-        return memberCap && mon.level > 0 && mon.level < memberCap;
-      })
-        .sort((a, b) => b.level - a.level);
-      const activeUids = new Set(teamSlots.map((member) => member.uid).filter(Boolean));
-      const eligibleBoxed = boxed.filter((member) => !activeUids.has(member.uid));
-      const capped = teamSlots.filter((member) => cappedUids.has(member.uid));
-      if (!capped.length) {
-        state.rotationStatus = state.pendingTeamSwaps.length ? rotationStatusText() : `当前队伍没有 Lv.${cap} 的队员。`;
-        publish();
-        return;
-      }
-      if (!eligibleBoxed.length) {
-        state.rotationStatus = `队员已达到 Lv.${cap}，但电脑中没有低于此等级的宝可梦。`;
-        publish();
-        return;
-      }
-
-      const count = Math.min(capped.length, eligibleBoxed.length);
-      for (let index = 0; index < count; index += 1) {
-        if (!state.autoLevelEnabled) break;
-        const outgoing = capped[index];
-        const incoming = eligibleBoxed[index];
-        if (!outgoing || !incoming) continue;
-        const source = document.querySelector(`#pc-grid .pc-cell[data-uid="${CSS.escape(incoming.uid)}"]`);
-        const destination = document.querySelectorAll("#team-slots .slot")[outgoing.index];
-        if (!source || !destination) throw new Error("队伍或电脑中的宝可梦位置已变化，无法继续替换。");
-        const succeeded = await dragPokemon(source, destination, incoming.uid, outgoing.index);
-        if (!succeeded) throw new Error(`无法将${incoming.name}加入队伍。为避免误操作，轮换已暂停。`);
+      const attempted = new Set();
+      let failed = false;
+      while (state.autoLevelEnabled) {
+        // Read the rendered slots again after every drag. The game can
+        // rerender or compact the slots when its team selection changes.
+        const slots = [...document.querySelectorAll("#team-slots .slot")];
+        const team = slots.map((element, index) => {
+          const uid = element.dataset.uid || element.dataset.teamUid || "";
+          const mon = monsByUid.get(uid);
+          return {
+            uid, mon, index,
+            name: element.querySelector(".name")?.textContent?.trim() || "未知宝可梦",
+            level: mon?.level || 0,
+            filled: element.classList.contains("filled") || Boolean(uid),
+          };
+        });
+        const targets = [
+          ...team.filter((slot) => !slot.filled),
+          ...team.filter((slot) => slot.filled && cappedUids.has(slot.uid)),
+        ];
+        const boxed = [...document.querySelectorAll("#pc-grid .pc-cell[data-uid]")]
+          .map((element) => ({ element, mon: monsByUid.get(element.dataset.uid) }))
+          .filter(({ mon }) => {
+            const memberCap = mon && levelCapForMember(savedGame, mon);
+            return memberCap && mon.level > 0 && mon.level < memberCap;
+          })
+          .sort((a, b) => b.mon.level - a.mon.level);
+        let target;
+        let candidate;
+        for (const slot of targets) {
+          // Exclude duplicates of the resulting team, allowing the outgoing
+          // species itself to be replaced with a lower-level individual.
+          const others = team.filter((member) => member.index !== slot.index && member.filled);
+          const uids = new Set(others.map((member) => member.uid));
+          const ids = new Set(others.map((member) => member.mon?.id).filter((id) => id != null));
+          candidate = boxed.find(({ mon }) => mon.uid !== slot.uid && !uids.has(mon.uid)
+            && !ids.has(mon.id) && !attempted.has(slot.index + ":" + mon.uid));
+          if (candidate) { target = slot; break; }
+        }
+        if (!target || !candidate) break;
+        const incoming = candidate.mon;
+        attempted.add(target.index + ":" + incoming.uid);
+        const succeeded = await dragPokemon(candidate.element, slots[target.index], incoming.uid, target.index);
+        if (!succeeded) {
+          failed = true;
+          continue;
+        }
         state.pendingTeamSwaps.push({
-          from: outgoing.name,
-          fromLevel: outgoing.level,
-          to: incoming.name,
+          from: target.filled ? target.name : null,
+          fromLevel: target.filled ? target.level : null,
+          to: candidate.element.getAttribute("title")?.replace(/\s+Lv\..*$/, "") || `#${incoming.id}`,
           toLevel: incoming.level,
-          uid: outgoing.uid,
+          uid: target.uid || null,
           toUid: incoming.uid,
           at: new Date().toISOString(),
         });
@@ -520,7 +527,9 @@
         state.rotationStatus = rotationStatusText();
         publish();
       }
-      if (!state.pendingTeamSwaps.length) state.rotationStatus = rotationStatusText();
+      if (!state.pendingTeamSwaps.length) {
+        state.rotationStatus = failed ? "部分宝可梦未能加入队伍，将在下一步重新检查。" : rotationStatusText();
+      }
     } catch (error) {
       rotationBlocked = true;
       state.rotationStatus = `轮换已暂停：${error instanceof Error ? error.message : String(error)}`;
@@ -528,6 +537,7 @@
       await restoreScreen(previousScreen);
       rotationBusy = false;
       publish();
+      if (state.autoLevelEnabled) checkRotationAtStep(readSavedGameState());
     }
   }
 

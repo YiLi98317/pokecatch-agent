@@ -149,7 +149,7 @@ function renderQueue(swaps) {
     const pair = document.createElement("div");
     pair.className = "queue-pair";
     const outgoing = document.createElement("strong");
-    outgoing.textContent = `${swap.from || "未知宝可梦"} Lv.${swap.fromLevel ?? "?"}`;
+    outgoing.textContent = swap.uid ? `${swap.from || "未知宝可梦"} Lv.${swap.fromLevel ?? "?"}` : "空位";
     const arrow = document.createElement("span");
     arrow.className = "muted";
     arrow.textContent = "→";
