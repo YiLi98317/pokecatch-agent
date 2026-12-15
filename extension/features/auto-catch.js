@@ -1,127 +1,127 @@
-// auto-catch feature. Shared game state and helpers are provided by content.js.
+// Apply the save-based planner's decisions using the game's controls.
 (() => {
   const features = globalThis.PokeCatchFeatures ||= {};
-  features.autoCatch = (ctx) => {
-    const aliases = { "大针蜂": ["大针蜂"] };
-
-    function getTargetStatus(target) {
-      const names = aliases[target] || [target];
-      const entry = [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-      return entry?.className || null;
-    }
-
-    async function runCaptureLoop() {
+  features.autoCatch = ctx => {
+    const clickButton = pattern => {
+      const button = [...document.querySelectorAll("button")]
+        .find(el => pattern.test(el.textContent?.trim() || "") && ctx.isVisible(el));
+      if (!button) throw new Error("找不到游戏操作按钮。");
+      button.click();
+    };
+    async function applyChapter(chapter) {
       ctx.capturePreparing = true;
-      if (!ctx.state.target) throw new Error("请先输入目标宝可梦。");
-      ctx.state.message = "请在游戏设置中手动开启“黑屏计时：从不”；助手不会更改此设置。";
-      ctx.publish();
-      const continueButton = findTextButton(/^继续$/);
-      if (continueButton) { continueButton.click(); await ctx.sleep(1000); }
-      await dismissWelcomeBack();
-      clickNav(/^进度$/);
-      await ctx.sleep(700);
-      const stageRow = document.querySelector(".mp-row.current");
-      if (!stageRow) throw new Error("在进度页面中找不到当前关卡。");
-      stageRow.click();
-      await ctx.sleep(300);
-      const targetEntry = findTargetPreview(ctx.state.target);
-      if (!targetEntry) throw new Error(`当前关卡预览中没有发现${ctx.state.target}。`);
-      ctx.state.stage = document.querySelector(".mp-det h3")?.textContent?.trim() || ctx.state.stage;
-      ctx.ownsStageCycle = await enableStageCycle(stageRow);
-      const startButton = [...document.querySelectorAll(".mp-det button")].filter((button) => /重新开始|继续/.test(button.textContent || "")).at(-1);
-      if (!startButton) throw new Error("找不到当前关卡的开始按钮。");
-      const startedStage = document.querySelector(".mp-det h3")?.textContent?.trim() || ctx.state.stage || "未知关卡";
-      ctx.state.stage = startedStage;
-      startButton.click();
-      ctx.capturePreparing = false;
-      ctx.updateBerryAutomation();
+      try {
+        clickButton(/^进度$/);
+        await ctx.sleep(400);
+        const key = String(chapter);
+        const loops = ctx.savedLoopKeys;
+        if (!Array.isArray(loops)) throw new Error("无法读取游戏循环设置。");
+        const loopControl = async value => {
+          const selector = `.pg-loop[data-loop="${CSS.escape(value)}"]`;
+          let control = document.querySelector(selector);
+          if (control && ctx.isVisible(control)) return control;
+          const region = value.startsWith("L:") ? value.slice(2) :
+            value === "L" ? "kanto" : globalThis.PokeCatchEncounterIndex?.chapters[Number(value)]?.reg || "kanto";
+          const tab = document.querySelector(`.rg[data-rg="${CSS.escape(region)}"]`);
+          if (tab) {
+            tab.click();
+            await ctx.sleep(300);
+            control = document.querySelector(selector);
+          }
+          return control;
+        };
+        const clickLoop = async value => {
+          const control = await loopControl(value);
+          if (!control) throw new Error("找不到关卡循环操作按钮。");
+          control.click();
+          await ctx.sleep(250);
+        };
+        // Clear broad selections before enabling the chosen chapter.
+        for (const old of [...loops].sort((a, b) => Number(b.startsWith("L")) - Number(a.startsWith("L")))) {
+          if (old !== key) await clickLoop(old);
+        }
+        if (!ctx.savedLoopKeys?.includes(key)) await clickLoop(key);
+        const confirmed = ctx.savedLoopKeys;
+        if (!confirmed || confirmed.length !== 1 || confirmed[0] !== key) {
+          throw new Error("游戏存档尚未确认目标循环设置。");
+        }
+        const saved = ctx.cachedSavedGame;
+        const control = await loopControl(key);
+        const row = control?.closest(".mp-row");
+        if (!row) throw new Error("找不到目标关卡操作按钮。");
+        row.click();
+        await ctx.sleep(250);
+        const buttons = [...document.querySelectorAll(".mp-det button")]
+          .filter(el => ctx.isVisible(el) && /^(重新开始|继续|开始)$/.test(el.textContent?.trim() || ""));
+        const start = (saved?.chapter === chapter && buttons.find(el => el.textContent.trim() === "继续")) ||
+          buttons.find(el => el.textContent.trim() === "开始") ||
+          buttons.find(el => el.textContent.trim() === "重新开始") || buttons.find(el => el.textContent.trim() === "继续");
+        if (!start) throw new Error("找不到目标关卡的开始按钮。");
+        start.click();
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await ctx.sleep(250);
+          const updated = ctx.cachedSavedGame;
+          if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0) return;
+        }
+        throw new Error("已点击开始，但游戏存档尚未确认目标关卡运行。");
+      } finally {
+        ctx.capturePreparing = false;
+      }
+    }
+    async function runCaptureLoop() {
+      if (!ctx.state.targetId) throw new Error("请选择图鉴中的目标宝可梦。");
+      if (!ctx.cachedSavedGame) throw new Error("无法读取游戏存档。");
+      const targetId = ctx.state.targetId;
+      const ownedBefore = new Set(ctx.cachedSavedGame.mons.map(mon => String(mon.uid)));
+      ctx.capturePreparing = true;
+      ctx.berryNavigationFailed = false;
+      ctx.refreshState();
+      let plan = ctx.capturePlan;
+      if (!plan?.best) throw new Error(plan?.reason || "无法计算目标关卡。");
+      let selected = plan.best.chapter;
+      await applyChapter(selected);
       ctx.state.phase = "运行中";
-      ctx.state.message = `正在运行${ctx.state.stage || "当前关卡"}，捕获${ctx.state.target}或手动关闭后停止。请手动确认黑屏计时设为“从不”。`;
+      ctx.state.message = `正在捕捉${ctx.state.target}。循环已设为所选关卡。`;
+      ctx.updateBerryAutomation();
       ctx.publish();
-
       while (!ctx.stopCapture) {
         await ctx.sleep(1000);
         ctx.refreshState();
-        const names = aliases[ctx.state.target] || [ctx.state.target];
-        const entry = [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-        const text = document.body?.innerText || "";
-        if (entry?.className.includes("got") || names.some((name) => text.includes(`捕获了${name}`))) {
-          await disableOwnedStageCycle();
+        const captured = ctx.cachedSavedGame?.mons.some(mon =>
+          mon?.uid != null && String(mon.id) === targetId && !ownedBefore.has(String(mon.uid)));
+        if (captured) {
           ctx.state.captureActive = false;
           ctx.state.phase = "已捕获";
           ctx.state.message = `已捕获${ctx.state.target}，自动捕捉已停止。`;
-          ctx.state.activity = `已捕获${ctx.state.target}`;
+          ctx.updateBerryAutomation();
           ctx.publish();
           return;
         }
-        if (/轻触屏幕观看对战|点击观看对战/.test(text)) {
-          if (ctx.rotationBusy) continue;
-          const prompt = [...document.querySelectorAll("body *")].find((element) => element.children.length === 0 && /轻触屏幕观看对战|点击观看对战/.test(element.textContent || ""));
-          if (prompt && ctx.isVisible(prompt)) prompt.click();
+        plan = ctx.capturePlan;
+        if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
+        if (plan.best.chapter !== selected && !ctx.rotationBusy) {
+          selected = plan.best.chapter;
+          await applyChapter(selected);
+          ctx.state.message = `已根据当前条件更新${ctx.state.target}的捕捉关卡。`;
+          ctx.updateBerryAutomation();
+          ctx.publish();
         }
       }
-      await disableOwnedStageCycle();
       ctx.state.captureActive = false;
       ctx.state.phase = "空闲";
       ctx.state.message = "已手动停止自动捕捉。";
+      ctx.updateBerryAutomation();
       ctx.publish();
     }
-
-    async function dismissWelcomeBack() {
-      const acknowledge = findTextButton(/^太棒了！?$/);
-      if (acknowledge) { acknowledge.click(); await ctx.sleep(500); }
-      const close = document.querySelector(".modal-body .dc-x");
-      if (close && ctx.isVisible(close)) { close.click(); await ctx.sleep(400); }
-    }
-
-    async function enableStageCycle(row) {
-      const toggle = row.querySelector(".pg-loop");
-      if (!toggle) throw new Error("找不到当前关卡的循环开关。");
-      const changedByHelper = toggle.getAttribute("aria-checked") !== "true";
-      if (changedByHelper) toggle.click();
-      await ctx.sleep(200);
-      if (toggle.getAttribute("aria-checked") !== "true") throw new Error("无法开启当前关卡循环。");
-      return changedByHelper;
-    }
-
-    async function disableOwnedStageCycle() {
-      if (!ctx.ownsStageCycle) return;
-      ctx.ownsStageCycle = false;
-      const toggle = document.querySelector(".mp-row.current .pg-loop");
-      if (toggle?.getAttribute("aria-checked") === "true") {
-        toggle.click();
-        await ctx.sleep(150);
-      }
-    }
-
-    function findTargetPreview(target) {
-      const names = aliases[target] || [target];
-      return [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-    }
-
-    function clickNav(pattern) {
-      const button = [...document.querySelectorAll("button")].find((element) => pattern.test(element.textContent?.trim() || ""));
-      button?.click();
-    }
-
-    function findTextButton(pattern) {
-      return [...document.querySelectorAll("button")].find((element) => pattern.test(element.textContent?.trim() || "") && ctx.isVisible(element));
-    }
-
-    function findExactText(text) {
-      return [...document.querySelectorAll("[role=radio],button,[role=button],label,span")].find((element) => element.textContent?.trim() === text && ctx.isVisible(element));
-    }
-
     function fail(error) {
       ctx.capturePreparing = false;
       ctx.stopCapture = true;
-      disableOwnedStageCycle().catch(() => {});
       ctx.state.captureActive = false;
       ctx.state.phase = "错误";
       ctx.state.message = error instanceof Error ? error.message : String(error);
+      ctx.updateBerryAutomation();
       ctx.publish();
     }
-
-    return { getTargetStatus, runCaptureLoop, dismissWelcomeBack, enableStageCycle, disableOwnedStageCycle, findTargetPreview, clickNav, findTextButton, findExactText, fail };
+    return { runCaptureLoop, fail };
   };
 })();

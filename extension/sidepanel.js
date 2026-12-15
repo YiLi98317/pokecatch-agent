@@ -5,6 +5,41 @@ let lastState = null;
 let reconnectPromise = null;
 let lastReconnectAt = 0;
 
+// Store the species name while displaying its national number in suggestions.
+const targetNames = new Map();
+const targetIds = new Map();
+for (const [id, names] of Object.entries(pokemonSpeciesNames)) {
+  const name = names[0];
+  if (!name) continue;
+  const label = `${name} (#${id})`;
+  targetNames.set(label, name);
+  targetIds.set(name, id);
+  const option = document.createElement("option");
+  option.value = label;
+  $("#pokemonTargets").append(option);
+}
+
+function normalizeTarget(value) {
+  const trimmed = value.trim();
+  const id = /^#?(\d+)$/.exec(trimmed)?.[1];
+  return targetNames.get(trimmed) || (id && pokemonSpeciesNames[id]?.[0]) || trimmed;
+}
+
+for (const help of document.querySelectorAll(".chance-help")) {
+  const button = help.querySelector("button");
+  button.addEventListener("click", () => {
+    const pinned = help.classList.toggle("pinned");
+    button.setAttribute("aria-expanded", String(pinned));
+  });
+  button.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      help.classList.remove("pinned");
+      button.setAttribute("aria-expanded", "false");
+      button.blur();
+    }
+  });
+}
+
 chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
   activeTabId = tabs[0]?.id ?? null;
   await refresh();
@@ -12,14 +47,17 @@ chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
 });
 
 $("#target").addEventListener("change", async () => {
-  const target = $("#target").value.trim();
+  const target = normalizeTarget($("#target").value);
+  $("#target").value = target;
   await chrome.storage.local.set({ target });
-  await send({ type: "SET_TARGET", target });
+  await send({ type: "SET_TARGET", target, targetId: targetIds.get(target) });
 });
 
 $("#captureToggle").addEventListener("change", async () => {
-  const target = $("#target").value.trim();
-  await send({ type: "SET_CAPTURE", enabled: $("#captureToggle").checked, target });
+  if (!$("#captureToggle").checked) $("#captureRates").hidden = true;
+  const target = normalizeTarget($("#target").value);
+  $("#target").value = target;
+  await send({ type: "SET_CAPTURE", enabled: $("#captureToggle").checked, target, targetId: targetIds.get(target) });
   await refresh();
 });
 
@@ -78,7 +116,7 @@ async function reconnectContentScript() {
         target: { tabId: activeTabId },
         func: () => { delete window.__pokeCatchHelperLoaded; },
       });
-      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files: ["features/auto-catch.js", "features/team-rotation.js", "features/berries.js", "content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files: ["species-rates.js", "encounter-index.js", "features/capture-planner.js", "features/auto-catch.js", "features/team-rotation.js", "features/berries.js", "content.js"] });
       return true;
     } catch {
       return false;
@@ -117,10 +155,30 @@ function render(state) {
   if (state.target && document.activeElement !== $("#target")) $("#target").value = state.target;
   $("#target").disabled = Boolean(state.captureActive);
   $("#captureToggle").checked = Boolean(state.captureActive);
+  $("#captureRates").hidden = !state.captureActive;
   $("#rotationToggle").checked = Boolean(state.autoLevelEnabled);
   $("#runBadge").textContent = state.phase || "空闲";
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
-  $("#message").textContent = state.message || (state.captureActive ? "正在运行，直到捕获目标或手动关闭。" : "自动捕捉已关闭。");
+  $("#message").textContent = state.message === "自动捕捉已关闭。" ? "" : state.message || "";
+  $("#planStatus").textContent = state.planStatus || "";
+  $("#captureBerryStatus").textContent = state.captureBerryStatus || "";
+  $("#captureChance").textContent = state.captureChance || "暂无可用数据";
+  $("#captureHelp").textContent = state.captureDetails || "暂无捕获率数据。";
+  const run = state.currentEncounter;
+  const ratePercent = value => Number.isFinite(value) ? (value * 100).toFixed(2) + "%" : "暂无可用数据";
+  $("#stepChance").textContent = run?.complete
+    ? ratePercent(run.perStep)
+    : "暂无可用数据";
+  const contributions = (run?.contributions || []).filter(route => route.share > 0).map(route =>
+    `${route.name}  ${route.count}/${run.total} × ${ratePercent(route.share)}`);
+  $("#stepHelp").textContent = run?.complete && run.wild
+    ? [
+      `总步骤 ${run.total}，野生步骤 ${run.wild}`,
+      "各路线野生步数 ÷ 总步骤 × 目标占比，结果相加。",
+      ...contributions,
+      `合计 ${ratePercent(run.perStep)}（按当前时间、天气和加成估算）`
+    ].join("\n")
+    : run?.reason || "暂时无法计算本轮遭遇率。";
   renderCycle(state.cycleStrategy || []);
   $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
   renderQueue(state.pendingTeamSwaps || []);

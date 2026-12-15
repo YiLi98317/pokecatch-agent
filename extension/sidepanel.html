@@ -17,14 +17,25 @@
 
   <main>
     <section>
-      <h2>自动捕捉</h2>
       <label for="target">目标宝可梦</label>
-      <input id="target" value="大针蜂" autocomplete="off">
-      <label class="switch-row" for="captureToggle">
-        <span><strong>自动捕捉</strong><small>捕获目标或手动关闭后停止；黑屏计时请在游戏内手动设为“从不”</small></span>
-        <input id="captureToggle" type="checkbox" role="switch">
-      </label>
-      <p id="message" class="muted">自动捕捉已关闭。</p>
+      <div class="target-control">
+        <input id="target" value="大针蜂" autocomplete="off" list="pokemonTargets">
+        <datalist id="pokemonTargets"></datalist>
+        <label class="switch-row" for="captureToggle">
+          <input id="captureToggle" type="checkbox" role="switch" aria-label="自动捕捉">
+        </label>
+      </div>
+      <p id="message" class="muted"></p>
+      <dl id="captureRates" hidden>
+        <div><dt>实时遭遇率</dt><dd><span id="stepChance">暂无可用数据</span>
+          <span class="chance-help"><button type="button" aria-label="实时遭遇率说明" aria-expanded="false" aria-controls="stepHelp">i</button><span id="stepHelp" role="tooltip"></span></span>
+        </dd></div>
+        <div><dt>预计捕获成功率</dt><dd><span id="captureChance">暂无可用数据</span>
+          <span class="chance-help"><button type="button" aria-label="捕获成功率说明" aria-expanded="false" aria-controls="captureHelp">i</button><span id="captureHelp" role="tooltip"></span></span>
+        </dd></div>
+      </dl>
+      <p id="planStatus" class="muted"></p>
+      <p id="captureBerryStatus" class="muted"></p>
     </section>
 
     <section>

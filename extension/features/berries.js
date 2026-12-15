@@ -2,10 +2,11 @@
 (() => {
   const features = globalThis.PokeCatchFeatures ||= {};
   features.berries = (ctx) => {
+    const visibleElement = selector => [...document.querySelectorAll(selector)].find(ctx.isVisible) || null;
     function scheduleBerryWake(at) {
       if (ctx.berryWakeTimer !== null) clearTimeout(ctx.berryWakeTimer);
       ctx.berryWakeTimer = null;
-      if (!ctx.berrySettings.enabled || !Number.isFinite(at)) return;
+      if ((!ctx.berrySettings.enabled && !ctx.state.captureActive) || !Number.isFinite(at)) return;
       ctx.berryWakeTimer = setTimeout(() => {
         ctx.berryWakeTimer = null;
         updateBerryAutomation();
@@ -23,7 +24,7 @@
         const until = Number(active?.until) || 0;
         const matching = active?.key === berry.key || Boolean(berry.fallback && active?.key === berry.fallback);
         return {
-          ...berry, enabled: Boolean(berry.required || ctx.berrySettings.optional.includes(berry.key)),
+          ...berry, enabled: Boolean(berry.required || (ctx.state.captureActive && ctx.capturePlan?.best && (berry.family === "capture" || berry.key === ctx.capturePlan.best.berry)) || ctx.berrySettings.optional.includes(berry.key)),
           quantity: saved?.items ? Number(saved.items[berry.key]) || 0 : null,
           fallbackQuantity: berry.fallback && saved?.items ? Number(saved.items[berry.fallback]) || 0 : 0,
           activeKey: until > now ? active?.key : null,
@@ -31,11 +32,20 @@
           matching: until > now && matching,
         };
       });
+      const captureRow = rows.find(b => b.family === "capture");
+      if (ctx.state.captureActive && ctx.capturePlan?.best && captureRow) {
+        ctx.state.captureBerryStatus = ctx.berryNavigationFailed ? "无法打开消耗品，未确认使用树果。" :
+          ctx.berryPending?.family === "capture" ? "正在等待存档确认捕获树果。" :
+          captureRow.activeKey === "golden-razz-berry" ? "金色蔓莓果加成已生效。" :
+          captureRow.activeKey === "razz-berry" && !(captureRow.quantity > 0) ? "普通蔓莓果加成已生效。" :
+          captureRow.quantity > 0 || captureRow.fallbackQuantity > 0 ? "正在准备使用捕获树果。" :
+          captureRow.activeKey ? "普通蔓莓果加成已生效。" : "背包中没有可用的捕获树果。";
+      } else ctx.state.captureBerryStatus = null;
       ctx.state.berryAutomation = {
         enabled: ctx.berrySettings.enabled, optional: [...ctx.berrySettings.optional], rows,
-        status: !ctx.berrySettings.enabled ? "已关闭。" : !saved?.items || !saved?.buffs ? "等待读取游戏存档。" : "自动维持已启用的加成，耗尽后暂停。",
+        status: !ctx.berrySettings.enabled && ctx.state.captureActive && ctx.capturePlan?.best ? "自动捕捉期间按计划使用树果。" : !ctx.berrySettings.enabled ? "已关闭。" : !saved?.items || !saved?.buffs ? "等待读取游戏存档。" : "自动维持已启用的加成，耗尽后暂停。",
       };
-      if (!ctx.berrySettings.enabled) {
+      if (!ctx.berrySettings.enabled && !ctx.state.captureActive) {
         void restoreBerryScreen();
         return;
       }
@@ -60,13 +70,15 @@
           return;
         }
       }
-      const row = rows.find((b) => b.enabled && !b.activeKey && (b.quantity > 0 || b.fallbackQuantity > 0));
+      const upgradeCapture = Boolean(ctx.state.captureActive && ctx.capturePlan?.best &&
+        captureRow?.activeKey === "razz-berry" && captureRow.quantity > 0);
+      const row = (upgradeCapture && captureRow) || rows.find((b) => b.enabled && (ctx.berrySettings.enabled || (ctx.state.captureActive && ctx.capturePlan?.best && (b.family === "capture" || b.key === ctx.capturePlan.best.berry))) && !b.activeKey && (b.quantity > 0 || b.fallbackQuantity > 0));
       if (!row) {
         void restoreBerryScreen();
         return;
       }
       const key = row.quantity > 0 ? row.key : row.fallback;
-      const button = document.querySelector('.bag-cell.berry[data-k="' + CSS.escape(key) + '"]');
+      const button = visibleElement('.bag-cell.berry[data-k="' + CSS.escape(key) + '"]');
       if (!button || !ctx.isVisible(button) || button.disabled) {
         if (ctx.berryNavigationFailed) {
           ctx.state.berryAutomation.status = "无法打开消耗品，请检查游戏页面并重新开启自动吃树果。";
@@ -76,7 +88,7 @@
         if (!ctx.berryPreviousScreen && ctx.currentScreen() !== "adventure") {
           void openBerryScreen();
         } else {
-          const head = document.querySelector(".bag-box .zone-head");
+          const head = visibleElement(".bag-box .zone-head");
           if (head?.getAttribute("aria-expanded") === "false" && ctx.isVisible(head)) {
             ctx.berryOpenedPanel = true;
             head.click();
@@ -95,7 +107,7 @@
     async function openBerryScreen() {
       const previous = ctx.currentScreen();
       const button = document.querySelector('button[data-screen="adventure"]');
-      if (!previous || !button || !ctx.isVisible(button) || ctx.berryNavigating) return;
+      if (!button || !ctx.isVisible(button) || ctx.berryNavigating) return;
       ctx.berryNavigating = true;
       ctx.berryPreviousScreen = previous;
       try {
@@ -109,20 +121,13 @@
       }
     }
 
-    function waitForGameElement(selector, timeout) {
-      if (document.querySelector(selector)) return Promise.resolve(true);
-      return new Promise((resolve) => {
-        const observer = new MutationObserver(() => {
-          if (document.querySelector(selector)) finish(true);
-        });
-        const timer = setTimeout(() => finish(false), timeout);
-        function finish(found) {
-          clearTimeout(timer);
-          observer.disconnect();
-          resolve(found);
-        }
-        observer.observe(document.body, { childList: true, subtree: true });
-      });
+    async function waitForGameElement(selector, timeout) {
+      const deadline = Date.now() + timeout;
+      do {
+        if (visibleElement(selector)) return true;
+        await ctx.sleep(100);
+      } while (Date.now() < deadline);
+      return false;
     }
 
     async function restoreBerryScreen() {
@@ -133,7 +138,7 @@
       try {
         if (ctx.currentScreen() === "adventure") {
           if (ctx.berryOpenedPanel) {
-            const head = document.querySelector(".bag-box .zone-head");
+            const head = visibleElement(".bag-box .zone-head");
             if (head?.getAttribute("aria-expanded") === "true") head.click();
           }
           if (previous) await ctx.restoreScreen(previous);

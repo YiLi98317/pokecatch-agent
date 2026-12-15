@@ -19,7 +19,7 @@
     { family: "roam", name: "漫游加成", key: "rowap-berry", label: "Rowap", effect: "漫游时长 ×2" },
     { family: "horde", name: "群聚加成", key: "pomeg-berry", label: "Pomeg", effect: "群聚概率 ×2" },
   ];
-  const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
+  const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
   state.berryAutomation = { enabled: false, optional: [], rows: [], status: "已关闭。" };
   let berrySettings = { enabled: false, optional: [] };
   let berryLastAttempt = 0;
@@ -32,7 +32,10 @@
   let storageReady = false;
   let stopCapture = false;
   let loopPromise = null;
-  let cachedCycleMap = [];
+  let cachedCycleMap = (globalThis.PokeCatchEncounterIndex?.chapters || []).map(chapter => ({
+    key: String(chapter.index), name: chapter.label || chapter.name,
+    region: regionLabel(chapter.reg || "kanto")
+  }));
   let ownsStageCycle = false;
   let rotationBusy = false;
   let lastRotationStepKey = "";
@@ -42,6 +45,7 @@
   let cachedSavedLoops = null;
   let rotationBlocked = false;
   let capturePreparing = false;
+  let capturePlan = null;
   let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
 
   // Accessors keep mutable shared state live across feature modules.
@@ -56,6 +60,9 @@
     get berrySettings() { return berrySettings; }, set berrySettings(value) { berrySettings = value; },
     get berryWakeTimer() { return berryWakeTimer; }, set berryWakeTimer(value) { berryWakeTimer = value; },
     get cachedSavedGame() { return cachedSavedGame; },
+    get capturePlan() { return capturePlan; },
+    get savedLoopKeys() { return cachedSavedLoops; },
+    get targetSpeciesId() { return targetSpeciesId; },
     get capturePreparing() { return capturePreparing; }, set capturePreparing(value) { capturePreparing = value; },
     get currentScreen() { return currentScreen; },
     get isVisible() { return isVisible; },
@@ -76,7 +83,7 @@
   };
   const { reconcilePendingSwaps, readTeamFromPanel, currentLevelCap, levelCapForMember, rotationStatusText, checkRotationAtStep, rotateCappedMembers, dragPokemon } = globalThis.PokeCatchFeatures.teamRotation(featureContext);
   const { scheduleBerryWake, updateBerryAutomation, openBerryScreen, waitForGameElement, restoreBerryScreen } = globalThis.PokeCatchFeatures.berries(featureContext);
-  const { getTargetStatus, runCaptureLoop, dismissWelcomeBack, enableStageCycle, disableOwnedStageCycle, findTargetPreview, clickNav, findTextButton, findExactText, fail } = globalThis.PokeCatchFeatures.autoCatch(featureContext);
+  const { runCaptureLoop, fail } = globalThis.PokeCatchFeatures.autoCatch(featureContext);
 
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("button[data-screen]") : null;
@@ -93,11 +100,12 @@
   });
   refreshSavedGameCache();
 
-  try { chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [], berrySettings: { enabled: false, optional: [] } }, (stored) => {
+  try { chrome.storage.local.get({ target: "大针蜂", targetId: null, pokeCatchEvents: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [], berrySettings: { enabled: false, optional: [] } }, (stored) => {
     berrySettings = { enabled: Boolean(stored.berrySettings?.enabled), optional: Array.isArray(stored.berrySettings?.optional) ? stored.berrySettings.optional : [] };
     updateBerryAutomation();
     state.target = stored.target === "Beedrill" ? "大针蜂" : String(stored.target || "大针蜂");
-    safeStorageSet({ target: state.target });
+    state.targetId = suppliedSpeciesId(stored.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
+    safeStorageSet({ target: state.target, targetId: state.targetId });
     state.events = Array.isArray(stored.pokeCatchEvents)
       ? stored.pokeCatchEvents.filter(isRecentActivityEvent).slice(-100).map((event) => ({
         ...event,
@@ -108,7 +116,7 @@
     chrome.storage.local.remove("pokeCatchRaw");
     state.autoLevelEnabled = Boolean(stored.autoLevelTeamEnabled);
     state.pendingTeamSwaps = Array.isArray(stored.pendingTeamSwaps) ? stored.pendingTeamSwaps : [];
-    cachedCycleMap = Array.isArray(stored.pokeCatchCycleMap) ? stored.pokeCatchCycleMap : [];
+
     chrome.storage.local.remove("pokeCatchCycleStages");
     state.rotationStatus = state.autoLevelEnabled ? rotationStatusText() : "已关闭。";
     storageReady = true;
@@ -132,7 +140,8 @@
     if (message?.type === "SET_TARGET") {
       if (state.captureActive) { sendResponse(snapshot()); return false; }
       state.target = String(message.target || "大针蜂").trim();
-      safeStorageSet({ target: state.target });
+      state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target);
+      safeStorageSet({ target: state.target, targetId: state.targetId });
       sendResponse(snapshot());
       return false;
     }
@@ -171,6 +180,7 @@
     }
     if (message?.type === "SET_CAPTURE") {
       state.target = String(message.target || state.target || "大针蜂").trim();
+      state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
       if (message.enabled && !state.captureActive) {
         stopCapture = false;
         state.captureActive = true;
@@ -187,6 +197,19 @@
     }
     return false;
   });
+
+  function suppliedSpeciesId(value) {
+    const id = String(value ?? "");
+    return /^[1-9]\d{0,3}$/.test(id) && Number(id) <= 1025 ? id : null;
+  }
+
+  function targetSpeciesId(target) {
+    const value = String(target || "").trim();
+    const match = /^#?(\d+)$/.exec(value);
+    if (match && typeof pokemonSpeciesNames !== "undefined" && pokemonSpeciesNames[match[1]]) return match[1];
+    if (typeof pokemonSpeciesNames === "undefined") return null;
+    return Object.keys(pokemonSpeciesNames).find((id) => pokemonSpeciesNames[id].includes(value)) || null;
+  }
 
   function snapshot() {
     return JSON.parse(JSON.stringify(state));
@@ -217,10 +240,14 @@
         items: saved.items && typeof saved.items === "object" ? saved.items : null,
         buffs: saved.buffs && typeof saved.buffs === "object" ? saved.buffs : null,
         chapter: saved.adv?.chapter ?? null,
+        paused: Boolean(saved.adv?.paused),
+        dex: saved.dex || {},
         unlocked: Number.isInteger(saved.adv?.unlocked) ? saved.adv.unlocked : null,
         runs: saved.adv?.runs ?? 0,
         linked: Boolean(saved.link),
         node: Number.isInteger(saved.adv?.node) ? saved.adv.node : null,
+        nodeCount: Array.isArray(saved.adv?.nodes) ? saved.adv.nodes.length : null,
+        nodes: Array.isArray(saved.adv?.nodes) ? saved.adv.nodes.map(node => ({ type: node.type, name: node.name })) : null,
         team: saved.team,
         road: Array.isArray(saved.road) ? saved.road : null,
         mons: saved.mons,
@@ -258,40 +285,49 @@
     return ({ kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众", kalos: "卡洛斯" })[key] || null;
   }
 
-  function visibleRegionName(text) {
-    return text.match(/(关都|城都|丰缘|神奥|合众|卡洛斯)\s*·/)?.[1] || null;
+  function estimateCaptureChance(targetId, savedGame) {
+    const rate = globalThis.PokeCatchSpeciesRates?.[targetId];
+    if (!rate || !savedGame?.buffs) return null;
+    const buff = savedGame.buffs.capture;
+    const active = Number(buff?.until) > Date.now() ? buff.key : null;
+    const multiplier = ({ "golden-razz-berry": 1.5, "razz-berry": 1.25 })[active] || 1;
+    const base = rate[1] ? 3 / 255 : rate[0] * 0.6 / 255;
+    const chance = Math.min(0.6 * multiplier, base * multiplier);
+    return {
+      label: (chance * 100).toFixed(1) + "%",
+      details: `投球后的成功概率。\n基础率 ${(base * 100).toFixed(2)}% × ${multiplier}，上限 ${(60 * multiplier).toFixed(0)}%。`
+    };
   }
 
   function refreshState() {
-    const text = document.body?.innerText || "";
-    const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
-    const progressMatch = text.match(/第\s*(\d+)\s*步\s*\/\s*共\s*(\d+)\s*步(?:\s*[·•]\s*(\d+)\s*%)?/);
-    const currentRow = document.querySelector(".mp-row.current");
-    const currentStage = currentRow?.querySelector(".t b")?.textContent?.trim() || null;
-    const screen = currentScreen();
-    const savedLoopKeys = readSavedLoopKeys();
     const savedGame = readSavedGameState();
-    state.stage = currentStage || stageFromHeader(text) || state.stage;
+    const savedLoopKeys = readSavedLoopKeys();
+    capturePlan = globalThis.PokeCatchPlanner?.plan(state.targetId, savedGame) || null;
+    const capture = estimateCaptureChance(state.targetId, savedGame);
+    state.captureChance = capture?.label || null;
+    state.captureDetails = capture?.details || "暂无捕获率数据。";
+    state.currentEncounter = globalThis.PokeCatchPlanner?.currentRun(state.targetId, savedGame) || null;
+    state.planStatus = capturePlan?.reason || null;
+    const chapter = globalThis.PokeCatchEncounterIndex?.chapters[savedGame?.chapter];
+    state.stage = chapter?.label || chapter?.name || null;
     state.levelCap = currentLevelCap(savedGame);
-    state.progress = progressMatch ? { step: Number(progressMatch[1]), total: Number(progressMatch[2]), percent: progressMatch[3] ? Number(progressMatch[3]) : null } : null;
+    state.progress = savedGame?.nodeCount > 0 && savedGame.node != null ? {
+      step: savedGame.node + 1, total: savedGame.nodeCount,
+      percent: Math.floor(savedGame.node / savedGame.nodeCount * 100)
+    } : null;
     state.activity = state.captureActive ? "遭遇战之间" : null;
-    const loopControls = [...document.querySelectorAll(".mp-row .pg-loop[data-loop]")];
-    if (loopControls.length) {
-      cachedCycleMap = loopControls.map((control) => ({
-        key: control.getAttribute("data-loop") || "",
-        name: control.closest(".mp-row")?.querySelector(".t b")?.textContent?.trim() || "",
-        region: regionLabel(control.closest(".rg")?.getAttribute("data-rg")) || visibleRegionName(text),
-      })).filter((item) => item.key && item.name && item.region);
-      safeStorageSet({ pokeCatchCycleMap: cachedCycleMap });
-    }
     state.cycleStrategy = savedLoopKeys === null ? [] : groupLoopStages(savedLoopKeys);
-    const team = screen === "team" ? readTeamFromPanel() : screen === "progress" ? readProgressTeam() || readVisibleTeam(lines) : null;
-    if (team) state.team = team;
-    if (state.pendingTeamSwaps.length) reconcilePendingSwaps(savedGame);
-    if (state.autoLevelEnabled) {
-      if (state.pendingTeamSwaps.length) state.rotationStatus = rotationStatusText();
-      else state.rotationStatus = rotationStatusText();
+    if (savedGame) {
+      const byUid = new Map(savedGame.mons.map(mon => [String(mon.uid), mon]));
+      const roster = savedGame.team.map(uid => byUid.get(String(uid))).filter(Boolean).map(mon => ({
+        name: (typeof pokemonSpeciesNames !== "undefined" && pokemonSpeciesNames[mon.id]?.[0]) || "#" + mon.id,
+        level: Number(mon.level) || 0, move: null
+      }));
+      state.team = { teamNumber: null, roster,
+        averageLevel: roster.length ? Math.round(roster.reduce((sum, mon) => sum + mon.level, 0) / roster.length) : null };
     }
+    if (state.pendingTeamSwaps.length) reconcilePendingSwaps(savedGame);
+    if (state.autoLevelEnabled) state.rotationStatus = rotationStatusText();
     updateBerryAutomation();
     state.savedLoopKeys = savedLoopKeys;
     publish();
@@ -337,41 +373,6 @@
       typeof event.pokemon === "string" && ["encounter", "capture", "failed", "unknown"].includes(event.action));
   }
 
-  function stageFromHeader(text) {
-    return text.match(/(?:关都|城都|丰缘|神奥|合众|卡洛斯)\s*·\s*第\s*\d+章\s*\n([^\n]+)/)?.[1]?.trim() || null;
-  }
-
-  function readVisibleTeam(lines) {
-    const domTeam = readTeamFromPanel();
-    if (domTeam.roster.length) return domTeam;
-    const averageIndex = lines.findIndex((line) => /^平均等级\s*\d+$/.test(line));
-    if (averageIndex < 0) return null;
-    const roster = [];
-    for (let index = averageIndex + 1; index < lines.length && roster.length < 6; index += 1) {
-      const match = lines[index]?.match(/^Lv\.(\d+)(?:\s*[·•]\s*(.+))?$/);
-      if (match) roster.push({ name: lines[index - 1] || "未知宝可梦", level: Number(match[1]), move: match[2] || null });
-    }
-    const teamNumber = lines.slice(Math.max(0, averageIndex - 12), averageIndex).find((line) => /^\d+$/.test(line)) || null;
-    return { teamNumber, averageLevel: Number(lines[averageIndex].match(/\d+/)?.[0] || 0), roster };
-  }
-
-  function readProgressTeam() {
-    const rail = document.querySelector("#team-rail");
-    if (!rail) return null;
-    const roster = [...rail.children].map((element) => {
-      const text = element.innerText || element.textContent || "";
-      const level = Number(text.match(/Lv\.(\d+)/)?.[1] || 0);
-      const name = (element.getAttribute("aria-label") || element.getAttribute("title") || text)
-        .split(/\n|\s*[—–-]\s*点击/)[0]
-        .replace(/\s+/g, " ")
-        .trim();
-      return { name: name || "未知宝可梦", level, move: null };
-    }).filter((member) => member.level > 0);
-    if (!roster.length) return null;
-    const averageLevel = Math.round(roster.reduce((sum, member) => sum + member.level, 0) / roster.length);
-    return { teamNumber: null, averageLevel, roster };
-  }
-
   // Browsers may delay timers in background tabs or while the device sleeps.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && storageReady) {
@@ -383,14 +384,6 @@
 
   function currentScreen() {
     const active = document.querySelector("button[data-screen].active")?.dataset.screen || "";
-    if (isVisible(document.querySelector("#team-slots")) || isVisible(document.querySelector("#pc-grid"))) {
-      lastKnownScreen = "team";
-      return "team";
-    }
-    if ([...document.querySelectorAll(".mp-row")].some(isVisible)) {
-      lastKnownScreen = "progress";
-      return "progress";
-    }
     if (active) lastKnownScreen = active;
     return active || lastKnownScreen;
   }
@@ -407,6 +400,7 @@
 
   function isVisible(element) {
     if (!element) return false;
+    if (element.checkVisibility && !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
