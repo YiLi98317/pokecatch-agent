@@ -17,7 +17,7 @@
     },
     {
       "matches": ["https://pokecatch-online.app/*"],
-      "js": ["content.js"],
+      "js": ["features/auto-catch.js", "features/team-rotation.js", "features/berries.js", "content.js"],
       "run_at": "document_idle"
     }
   ]

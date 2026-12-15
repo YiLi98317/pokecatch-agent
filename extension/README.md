@@ -15,6 +15,14 @@
 
 名称使用 [PokéAPI 的物种名称数据](https://github.com/PokeAPI/pokeapi/blob/master/data/v2/csv/pokemon_species_names.csv)，按全国图鉴编号离线查找简体中文名称。无法匹配的编号保留显示。
 
+## 代码结构
+
+- `content.js` 负责共享状态、存档读取、消息和页面变化监听，以及通用页面操作。
+- `features/auto-catch.js` 负责自动捕捉流程。
+- `features/team-rotation.js` 负责练级轮换、等级上限和队伍拖放。
+- `features/berries.js` 负责树果续用、到期调度和消耗品页面操作。
+- 功能脚本先于 `content.js` 加载，通过共享上下文访问状态和通用操作。新增脚本时也需要更新 `manifest.json` 和侧边栏的重新连接脚本列表。
+
 ## 当前功能
 
 - 侧边栏从游戏存档读取循环关卡，并按地区纵向列出；还显示待生效队伍替换、最近的异色活动。

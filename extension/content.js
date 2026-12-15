@@ -6,17 +6,6 @@
   if (runtimeId && window.__pokeCatchHelperLoaded === runtimeId) return;
   window.__pokeCatchHelperLoaded = runtimeId || true;
 
-  const aliases = { "大针蜂": ["大针蜂"] };
-  // Caps derived from the game's STORY.levelCap and chapter definitions in build b5e3438c97.
-  // Each row starts at the indicated global chapter index in save.adv.unlocked.
-  const LEVEL_CAP_BY_REGION = {
-    kanto: [0, [20, 24, 30, 38, 46, 54, 62, 70, 75, 83, 88, 93, 95, 100]],
-    johto: [14, [18, 24, 30, 38, 46, 54, 62, 62, 66, 70, 75, 83, 88, 93, 95, 100, 100]],
-    hoenn: [31, [18, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 83, 88, 93, 95, 100]],
-    sinnoh: [48, [18, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 83, 88, 93, 95, 100, 100]],
-    unova: [66, [18, 22, 27, 32, 38, 43, 48, 55, 58, 63, 70, 83, 88, 93, 95, 100, 100, 100]],
-    kalos: [84, [18, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 83, 88, 93, 95, 100, 100]],
-  };
   // Buff families and item keys from the game's BUFF_BERRIES configuration.
   const berryFamilies = [
     { family: "xp", name: "经验加成", key: "pinap-berry", label: "凰梨果", effect: "EXP ×1.25", required: true },
@@ -54,6 +43,40 @@
   let rotationBlocked = false;
   let capturePreparing = false;
   let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
+
+  // Accessors keep mutable shared state live across feature modules.
+  const featureContext = {
+    get berryFamilies() { return berryFamilies; },
+    get berryLastAttempt() { return berryLastAttempt; }, set berryLastAttempt(value) { berryLastAttempt = value; },
+    get berryNavigating() { return berryNavigating; }, set berryNavigating(value) { berryNavigating = value; },
+    get berryNavigationFailed() { return berryNavigationFailed; }, set berryNavigationFailed(value) { berryNavigationFailed = value; },
+    get berryOpenedPanel() { return berryOpenedPanel; }, set berryOpenedPanel(value) { berryOpenedPanel = value; },
+    get berryPending() { return berryPending; }, set berryPending(value) { berryPending = value; },
+    get berryPreviousScreen() { return berryPreviousScreen; }, set berryPreviousScreen(value) { berryPreviousScreen = value; },
+    get berrySettings() { return berrySettings; }, set berrySettings(value) { berrySettings = value; },
+    get berryWakeTimer() { return berryWakeTimer; }, set berryWakeTimer(value) { berryWakeTimer = value; },
+    get cachedSavedGame() { return cachedSavedGame; },
+    get capturePreparing() { return capturePreparing; }, set capturePreparing(value) { capturePreparing = value; },
+    get currentScreen() { return currentScreen; },
+    get isVisible() { return isVisible; },
+    get lastRotationStepKey() { return lastRotationStepKey; }, set lastRotationStepKey(value) { lastRotationStepKey = value; },
+    get ownsStageCycle() { return ownsStageCycle; }, set ownsStageCycle(value) { ownsStageCycle = value; },
+    get publish() { return publish; },
+    get readSavedGameState() { return readSavedGameState; },
+    get refreshState() { return refreshState; },
+    get restoreScreen() { return restoreScreen; },
+    get rotationBlocked() { return rotationBlocked; }, set rotationBlocked(value) { rotationBlocked = value; },
+    get rotationBusy() { return rotationBusy; }, set rotationBusy(value) { rotationBusy = value; },
+    get safeStorageSet() { return safeStorageSet; },
+    get sleep() { return sleep; },
+    get state() { return state; },
+    get stopCapture() { return stopCapture; }, set stopCapture(value) { stopCapture = value; },
+    get storageReady() { return storageReady; },
+    get updateBerryAutomation() { return updateBerryAutomation; },
+  };
+  const { reconcilePendingSwaps, readTeamFromPanel, currentLevelCap, levelCapForMember, rotationStatusText, checkRotationAtStep, rotateCappedMembers, dragPokemon } = globalThis.PokeCatchFeatures.teamRotation(featureContext);
+  const { scheduleBerryWake, updateBerryAutomation, openBerryScreen, waitForGameElement, restoreBerryScreen } = globalThis.PokeCatchFeatures.berries(featureContext);
+  const { getTargetStatus, runCaptureLoop, dismissWelcomeBack, enableStageCycle, disableOwnedStageCycle, findTargetPreview, clickNav, findTextButton, findExactText, fail } = globalThis.PokeCatchFeatures.autoCatch(featureContext);
 
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("button[data-screen]") : null;
@@ -213,25 +236,6 @@
 
   function readSavedGameState() { return cachedSavedGame; }
 
-  function reconcilePendingSwaps(savedGame) {
-    if (!state.pendingTeamSwaps.length || !savedGame) return;
-    let changed = false;
-    const remaining = [];
-    for (const swap of state.pendingTeamSwaps) {
-      const stillPlanned = Boolean(swap.toUid && savedGame.team.includes(swap.toUid) && (!swap.uid || !savedGame.team.includes(swap.uid)));
-      const replacementIsDeployed = Boolean(swap.toUid && savedGame.road?.includes(swap.toUid) && (!swap.uid || !savedGame.road.includes(swap.uid)));
-      if (!stillPlanned || replacementIsDeployed) {
-        changed = true;
-        continue;
-      }
-      remaining.push(swap);
-    }
-    if (!changed) return;
-    state.pendingTeamSwaps = remaining;
-    safeStorageSet({ pendingTeamSwaps: state.pendingTeamSwaps });
-    state.rotationStatus = rotationStatusText();
-  }
-
   function groupLoopStages(keys) {
     const labels = new Map(cachedCycleMap.map((item) => [String(item.key), item]));
     const groups = new Map();
@@ -368,148 +372,6 @@
     return { teamNumber: null, averageLevel, roster };
   }
 
-  function scheduleBerryWake(at) {
-    if (berryWakeTimer !== null) clearTimeout(berryWakeTimer);
-    berryWakeTimer = null;
-    if (!berrySettings.enabled || !Number.isFinite(at)) return;
-    berryWakeTimer = setTimeout(() => {
-      berryWakeTimer = null;
-      updateBerryAutomation();
-      publish();
-    }, Math.max(1, Math.min(at - Date.now(), 2147483647)));
-  }
-
-  function updateBerryAutomation() {
-    // Recalculate from absolute save timestamps after every relevant change.
-    scheduleBerryWake(null);
-    const saved = cachedSavedGame;
-    const now = Date.now();
-    const rows = berryFamilies.map((berry) => {
-      const active = saved?.buffs?.[berry.family];
-      const until = Number(active?.until) || 0;
-      const matching = active?.key === berry.key || Boolean(berry.fallback && active?.key === berry.fallback);
-      return {
-        ...berry, enabled: Boolean(berry.required || berrySettings.optional.includes(berry.key)),
-        quantity: saved?.items ? Number(saved.items[berry.key]) || 0 : null,
-        fallbackQuantity: berry.fallback && saved?.items ? Number(saved.items[berry.fallback]) || 0 : 0,
-        activeKey: until > now ? active?.key : null,
-        until: until > now ? until : 0,
-        matching: until > now && matching,
-      };
-    });
-    state.berryAutomation = {
-      enabled: berrySettings.enabled, optional: [...berrySettings.optional], rows,
-      status: !berrySettings.enabled ? "已关闭。" : !saved?.items || !saved?.buffs ? "等待读取游戏存档。" : "自动维持已启用的加成，耗尽后暂停。",
-    };
-    if (!berrySettings.enabled) {
-      void restoreBerryScreen();
-      return;
-    }
-    if (!storageReady || !saved?.items || !saved?.buffs) return;
-    const expirations = rows.filter((row) => row.enabled && row.until > now).map((row) => row.until);
-    if (expirations.length) scheduleBerryWake(Math.min(...expirations));
-    if (rotationBusy || capturePreparing || berryNavigating) return;
-    // Consume at most one berry per pass. Wait for the game to save before
-    // attempting another click, including when the UI fails to respond.
-    if (berryPending) {
-      const quantity = Number(saved.items[berryPending.key]) || 0;
-      const buff = saved.buffs[berryPending.family];
-      if (quantity < berryPending.quantity || (buff?.key === berryPending.key && Number(buff.until) > now)) {
-        berryPending = null;
-      } else {
-        const confirmationDeadline = berryLastAttempt + 30000;
-        state.berryAutomation.status = now >= confirmationDeadline
-          ? "使用未确认，请关闭并重新开启自动吃树果以重试。"
-          : "正在使用树果，等待游戏存档确认。";
-        if (now < confirmationDeadline) scheduleBerryWake(Math.min(confirmationDeadline, ...expirations));
-        else void restoreBerryScreen();
-        return;
-      }
-    }
-    const row = rows.find((b) => b.enabled && !b.activeKey && (b.quantity > 0 || b.fallbackQuantity > 0));
-    if (!row) {
-      void restoreBerryScreen();
-      return;
-    }
-    const key = row.quantity > 0 ? row.key : row.fallback;
-    const button = document.querySelector('.bag-cell.berry[data-k="' + CSS.escape(key) + '"]');
-    if (!button || !isVisible(button) || button.disabled) {
-      if (berryNavigationFailed) {
-        state.berryAutomation.status = "无法打开消耗品，请检查游戏页面并重新开启自动吃树果。";
-        return;
-      }
-      state.berryAutomation.status = "正在寻找冒险页面的消耗品。";
-      if (!berryPreviousScreen && currentScreen() !== "adventure") {
-        void openBerryScreen();
-      } else {
-        const head = document.querySelector(".bag-box .zone-head");
-        if (head?.getAttribute("aria-expanded") === "false" && isVisible(head)) {
-          berryOpenedPanel = true;
-          head.click();
-          queueMicrotask(updateBerryAutomation);
-        }
-      }
-      return;
-    }
-    berryLastAttempt = now;
-    berryPending = { key, family: row.family, quantity: Number(saved.items[key]) || 0 };
-    state.berryAutomation.status = "正在使用树果，等待游戏存档确认。";
-    scheduleBerryWake(Math.min(berryLastAttempt + 30000, ...expirations));
-    button.click();
-  }
-
-  async function openBerryScreen() {
-    const previous = currentScreen();
-    const button = document.querySelector('button[data-screen="adventure"]');
-    if (!previous || !button || !isVisible(button) || berryNavigating) return;
-    berryNavigating = true;
-    berryPreviousScreen = previous;
-    try {
-      button.click();
-      if (!await waitForGameElement(".bag-box", 3000)) berryNavigationFailed = true;
-    } finally {
-      berryNavigating = false;
-      if (berryNavigationFailed) await restoreBerryScreen();
-      updateBerryAutomation();
-      publish();
-    }
-  }
-
-  function waitForGameElement(selector, timeout) {
-    if (document.querySelector(selector)) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const observer = new MutationObserver(() => {
-        if (document.querySelector(selector)) finish(true);
-      });
-      const timer = setTimeout(() => finish(false), timeout);
-      function finish(found) {
-        clearTimeout(timer);
-        observer.disconnect();
-        resolve(found);
-      }
-      observer.observe(document.body, { childList: true, subtree: true });
-    });
-  }
-
-  async function restoreBerryScreen() {
-    if (berryNavigating || (!berryPreviousScreen && !berryOpenedPanel)) return;
-    const previous = berryPreviousScreen;
-    berryPreviousScreen = null;
-    berryNavigating = true;
-    try {
-      if (currentScreen() === "adventure") {
-        if (berryOpenedPanel) {
-          const head = document.querySelector(".bag-box .zone-head");
-          if (head?.getAttribute("aria-expanded") === "true") head.click();
-        }
-        if (previous) await restoreScreen(previous);
-      }
-    } finally {
-      berryOpenedPanel = false;
-      berryNavigating = false;
-    }
-  }
-
   // Browsers may delay timers in background tabs or while the device sleeps.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && storageReady) {
@@ -518,227 +380,6 @@
       if (berrySettings.enabled) publish();
     }
   });
-
-  function checkRotationAtStep(savedGame) {
-    if (!savedGame || savedGame.node === null || savedGame.chapter === null) return;
-    if (rotationBusy || capturePreparing) return;
-    const stepKey = `${savedGame.chapter}:${savedGame.runs}:${savedGame.node}`;
-    if (stepKey === lastRotationStepKey) return;
-    lastRotationStepKey = stepKey;
-    const cap = currentLevelCap(savedGame);
-    if (!cap) return;
-    const pendingUids = new Set(state.pendingTeamSwaps.map((swap) => swap.uid));
-    const capped = savedGame.team.map((uid) => savedGame.mons.find((mon) => mon.uid === uid))
-      .filter((member) => {
-        const memberCap = member && levelCapForMember(savedGame, member);
-        return memberCap && member.level >= memberCap && !pendingUids.has(member.uid);
-      });
-    const hasEmptySlot = savedGame.team.length < 6;
-    if (!capped.length && !hasEmptySlot) return;
-    void rotateCappedMembers(cap, new Set(capped.map((member) => member.uid)));
-  }
-
-  function getTargetStatus(target) {
-    const names = aliases[target] || [target];
-    const entry = [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-    return entry?.className || null;
-  }
-
-  async function runCaptureLoop() {
-    capturePreparing = true;
-    if (!state.target) throw new Error("请先输入目标宝可梦。");
-    state.message = "请在游戏设置中手动开启“黑屏计时：从不”；助手不会更改此设置。";
-    publish();
-    const continueButton = findTextButton(/^继续$/);
-    if (continueButton) { continueButton.click(); await sleep(1000); }
-    await dismissWelcomeBack();
-    clickNav(/^进度$/);
-    await sleep(700);
-    const stageRow = document.querySelector(".mp-row.current");
-    if (!stageRow) throw new Error("在进度页面中找不到当前关卡。");
-    stageRow.click();
-    await sleep(300);
-    const targetEntry = findTargetPreview(state.target);
-    if (!targetEntry) throw new Error(`当前关卡预览中没有发现${state.target}。`);
-    state.stage = document.querySelector(".mp-det h3")?.textContent?.trim() || state.stage;
-    ownsStageCycle = await enableStageCycle(stageRow);
-    const startButton = [...document.querySelectorAll(".mp-det button")].filter((button) => /重新开始|继续/.test(button.textContent || "")).at(-1);
-    if (!startButton) throw new Error("找不到当前关卡的开始按钮。");
-    const startedStage = document.querySelector(".mp-det h3")?.textContent?.trim() || state.stage || "未知关卡";
-    state.stage = startedStage;
-    startButton.click();
-    capturePreparing = false;
-    updateBerryAutomation();
-    state.phase = "运行中";
-    state.message = `正在运行${state.stage || "当前关卡"}，捕获${state.target}或手动关闭后停止。请手动确认黑屏计时设为“从不”。`;
-    publish();
-
-    while (!stopCapture) {
-      await sleep(1000);
-      refreshState();
-      const names = aliases[state.target] || [state.target];
-      const entry = [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-      const text = document.body?.innerText || "";
-      if (entry?.className.includes("got") || names.some((name) => text.includes(`捕获了${name}`))) {
-        await disableOwnedStageCycle();
-        state.captureActive = false;
-        state.phase = "已捕获";
-        state.message = `已捕获${state.target}，自动捕捉已停止。`;
-        state.activity = `已捕获${state.target}`;
-        publish();
-        return;
-      }
-      if (/轻触屏幕观看对战|点击观看对战/.test(text)) {
-        if (rotationBusy) continue;
-        const prompt = [...document.querySelectorAll("body *")].find((element) => element.children.length === 0 && /轻触屏幕观看对战|点击观看对战/.test(element.textContent || ""));
-        if (prompt && isVisible(prompt)) prompt.click();
-      }
-    }
-    await disableOwnedStageCycle();
-    state.captureActive = false;
-    state.phase = "空闲";
-    state.message = "已手动停止自动捕捉。";
-    publish();
-  }
-
-  function readTeamFromPanel() {
-    const roster = [...document.querySelectorAll("#team-slots .slot.filled")].map((element) => {
-      const match = (element.querySelector(".lv")?.textContent || "").match(/Lv\.(\d+)(?:\s*[·•]\s*(.+))?/);
-      return {
-        name: element.querySelector(".name")?.textContent?.trim() || "未知宝可梦",
-        level: Number(match?.[1] || 0),
-        move: match?.[2] || null,
-      };
-    });
-    const teamIndex = Number(document.querySelector("#team-sets button[aria-pressed=true]")?.getAttribute("data-set") || 0);
-    const averageLevel = Number(document.querySelector(".team-avg b")?.textContent || 0);
-    return { teamNumber: String(teamIndex + 1), averageLevel: averageLevel || null, roster };
-  }
-
-  function currentLevelCap(savedGame) {
-    if (!Number.isInteger(savedGame?.unlocked)) return null;
-    for (const [start, caps] of Object.values(LEVEL_CAP_BY_REGION)) {
-      const cap = caps[savedGame.unlocked - start];
-      if (cap != null) return cap;
-    }
-    return null;
-  }
-
-  function levelCapForMember(savedGame, member) {
-    if (!savedGame.linked) return currentLevelCap(savedGame);
-    const region = LEVEL_CAP_BY_REGION[member.reg || "kanto"];
-    if (!region || !Number.isInteger(savedGame.unlocked)) return null;
-    const [start, caps] = region;
-    return caps[Math.max(0, savedGame.unlocked - start)] ?? 100;
-  }
-
-  function rotationStatusText() {
-    const count = state.pendingTeamSwaps.length;
-    if (count) return `已编辑 ${count} 项队伍替换，阵容将在下一个宝可梦中心生效。`;
-    return "暂无待生效替换。";
-  }
-
-  async function rotateCappedMembers(cap, cappedUids) {
-    if (!state.autoLevelEnabled || rotationBusy || capturePreparing || berryNavigating || berryPreviousScreen || berryOpenedPanel || (berrySettings.enabled && berryPending && Date.now() - berryLastAttempt < 30000) || rotationBlocked || !cap) return;
-    rotationBusy = true;
-    const previousScreen = currentScreen();
-    try {
-      state.rotationStatus = `正在检查是否有队员达到 Lv.${cap}…`;
-      publish();
-      const teamButton = document.querySelector('button[data-screen="team"]');
-      if (!teamButton || !isVisible(teamButton)) {
-        state.rotationStatus = "请先进入游戏存档。";
-        publish();
-        return;
-      }
-      if (!previousScreen) {
-        state.rotationStatus = "未能识别当前页面，已跳过队伍检查以避免切换页面。";
-        publish();
-        return;
-      }
-      teamButton.click();
-      await sleep(350);
-      if (!document.querySelector("#team-slots") || !document.querySelector("#pc-grid")) {
-        throw new Error("无法读取队伍或电脑页面。");
-      }
-
-      const savedGame = readSavedGameState();
-      if (!savedGame) throw new Error("无法读取当前游戏存档。");
-      const monsByUid = new Map(savedGame.mons.map((mon) => [mon.uid, mon]));
-      const attempted = new Set();
-      let failed = false;
-      while (state.autoLevelEnabled) {
-        // Read the rendered slots again after every drag. The game can
-        // rerender or compact the slots when its team selection changes.
-        const slots = [...document.querySelectorAll("#team-slots .slot")];
-        const team = slots.map((element, index) => {
-          const uid = element.dataset.uid || element.dataset.teamUid || "";
-          const mon = monsByUid.get(uid);
-          return {
-            uid, mon, index,
-            name: element.querySelector(".name")?.textContent?.trim() || "未知宝可梦",
-            level: mon?.level || 0,
-            filled: element.classList.contains("filled") || Boolean(uid),
-          };
-        });
-        const targets = [
-          ...team.filter((slot) => !slot.filled),
-          ...team.filter((slot) => slot.filled && cappedUids.has(slot.uid)),
-        ];
-        const boxed = [...document.querySelectorAll("#pc-grid .pc-cell[data-uid]")]
-          .map((element) => ({ element, mon: monsByUid.get(element.dataset.uid) }))
-          .filter(({ mon }) => {
-            const memberCap = mon && levelCapForMember(savedGame, mon);
-            return memberCap && mon.level > 0 && mon.level < memberCap;
-          })
-          .sort((a, b) => b.mon.level - a.mon.level);
-        let target;
-        let candidate;
-        for (const slot of targets) {
-          // Exclude duplicates of the resulting team, allowing the outgoing
-          // species itself to be replaced with a lower-level individual.
-          const others = team.filter((member) => member.index !== slot.index && member.filled);
-          const uids = new Set(others.map((member) => member.uid));
-          const ids = new Set(others.map((member) => member.mon?.id).filter((id) => id != null));
-          candidate = boxed.find(({ mon }) => mon.uid !== slot.uid && !uids.has(mon.uid)
-            && !ids.has(mon.id) && !attempted.has(slot.index + ":" + mon.uid));
-          if (candidate) { target = slot; break; }
-        }
-        if (!target || !candidate) break;
-        const incoming = candidate.mon;
-        attempted.add(target.index + ":" + incoming.uid);
-        const succeeded = await dragPokemon(candidate.element, slots[target.index], incoming.uid, target.index);
-        if (!succeeded) {
-          failed = true;
-          continue;
-        }
-        state.pendingTeamSwaps.push({
-          from: target.filled ? target.name : null,
-          fromLevel: target.filled ? target.level : null,
-          to: candidate.element.getAttribute("title")?.replace(/\s+Lv\..*$/, "") || `#${incoming.id}`,
-          toLevel: incoming.level,
-          uid: target.uid || null,
-          toUid: incoming.uid,
-          at: new Date().toISOString(),
-        });
-        safeStorageSet({ pendingTeamSwaps: state.pendingTeamSwaps });
-        state.rotationStatus = rotationStatusText();
-        publish();
-      }
-      if (!state.pendingTeamSwaps.length) {
-        state.rotationStatus = failed ? "部分宝可梦未能加入队伍，将在下一步重新检查。" : rotationStatusText();
-      }
-    } catch (error) {
-      rotationBlocked = true;
-      state.rotationStatus = `轮换已暂停：${error instanceof Error ? error.message : String(error)}`;
-    } finally {
-      await restoreScreen(previousScreen);
-      rotationBusy = false;
-      updateBerryAutomation();
-      publish();
-      if (state.autoLevelEnabled) checkRotationAtStep(readSavedGameState());
-    }
-  }
 
   function currentScreen() {
     const active = document.querySelector("button[data-screen].active")?.dataset.screen || "";
@@ -764,106 +405,11 @@
     }
   }
 
-  async function dragPokemon(source, destination, incomingUid, slotIndex) {
-    const from = source.getBoundingClientRect();
-    const to = destination.getBoundingClientRect();
-    const start = { x: from.left + from.width / 2, y: from.top + from.height / 2 };
-    const end = { x: to.left + to.width / 2, y: to.top + to.height / 2 };
-    const mouse = (type, target, point, buttons) => target.dispatchEvent(new MouseEvent(type, {
-      bubbles: true, cancelable: true, composed: true, view: window,
-      clientX: point.x, clientY: point.y, button: 0, buttons,
-    }));
-    const pointer = (type, target, point, buttons) => target.dispatchEvent(new PointerEvent(type, {
-      bubbles: true, cancelable: true, composed: true, view: window,
-      clientX: point.x, clientY: point.y, button: 0, buttons, pointerId: 1,
-      pointerType: "mouse", isPrimary: true,
-    }));
-
-    pointer("pointerdown", source, start, 1);
-    mouse("mousedown", source, start, 1);
-    pointer("pointermove", document, end, 1);
-    mouse("mousemove", document, end, 1);
-    pointer("pointerup", destination, end, 0);
-    mouse("mouseup", destination, end, 0);
-    await sleep(450);
-    let slot = document.querySelectorAll("#team-slots .slot")[slotIndex];
-    if (slot?.dataset.uid === incomingUid) return true;
-
-    const transfer = new DataTransfer();
-    const dragEvent = (type, target) => target.dispatchEvent(new DragEvent(type, {
-      bubbles: true, cancelable: true, composed: true, dataTransfer: transfer,
-      clientX: end.x, clientY: end.y,
-    }));
-    dragEvent("dragstart", source);
-    dragEvent("dragenter", destination);
-    dragEvent("dragover", destination);
-    dragEvent("drop", destination);
-    dragEvent("dragend", source);
-    await sleep(450);
-    slot = document.querySelectorAll("#team-slots .slot")[slotIndex];
-    return slot?.dataset.uid === incomingUid;
-  }
-
-  async function dismissWelcomeBack() {
-    const acknowledge = findTextButton(/^太棒了！?$/);
-    if (acknowledge) { acknowledge.click(); await sleep(500); }
-    const close = document.querySelector(".modal-body .dc-x");
-    if (close && isVisible(close)) { close.click(); await sleep(400); }
-  }
-
-  async function enableStageCycle(row) {
-    const toggle = row.querySelector(".pg-loop");
-    if (!toggle) throw new Error("找不到当前关卡的循环开关。");
-    const changedByHelper = toggle.getAttribute("aria-checked") !== "true";
-    if (changedByHelper) toggle.click();
-    await sleep(200);
-    if (toggle.getAttribute("aria-checked") !== "true") throw new Error("无法开启当前关卡循环。");
-    return changedByHelper;
-  }
-
-  async function disableOwnedStageCycle() {
-    if (!ownsStageCycle) return;
-    ownsStageCycle = false;
-    const toggle = document.querySelector(".mp-row.current .pg-loop");
-    if (toggle?.getAttribute("aria-checked") === "true") {
-      toggle.click();
-      await sleep(150);
-    }
-  }
-
-  function findTargetPreview(target) {
-    const names = aliases[target] || [target];
-    return [...document.querySelectorAll(".mp-pk [data-dex]")].find((element) => names.some((name) => element.getAttribute("title")?.includes(name)));
-  }
-
-  function clickNav(pattern) {
-    const button = [...document.querySelectorAll("button")].find((element) => pattern.test(element.textContent?.trim() || ""));
-    button?.click();
-  }
-
-  function findTextButton(pattern) {
-    return [...document.querySelectorAll("button")].find((element) => pattern.test(element.textContent?.trim() || "") && isVisible(element));
-  }
-
-  function findExactText(text) {
-    return [...document.querySelectorAll("[role=radio],button,[role=button],label,span")].find((element) => element.textContent?.trim() === text && isVisible(element));
-  }
-
   function isVisible(element) {
     if (!element) return false;
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
-  }
-
-  function fail(error) {
-    capturePreparing = false;
-    stopCapture = true;
-    disableOwnedStageCycle().catch(() => {});
-    state.captureActive = false;
-    state.phase = "错误";
-    state.message = error instanceof Error ? error.message : String(error);
-    publish();
   }
 
   function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }

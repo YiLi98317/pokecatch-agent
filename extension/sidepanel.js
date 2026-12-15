@@ -78,7 +78,7 @@ async function reconnectContentScript() {
         target: { tabId: activeTabId },
         func: () => { delete window.__pokeCatchHelperLoaded; },
       });
-      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files: ["content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files: ["features/auto-catch.js", "features/team-rotation.js", "features/berries.js", "content.js"] });
       return true;
     } catch {
       return false;
