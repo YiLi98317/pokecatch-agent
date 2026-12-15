@@ -1,0 +1,34 @@
+name: Attach extension ZIP
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Package extension
+        id: package
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          zip_path=$(python3 scripts/package-extension.py --output-dir "$RUNNER_TEMP/pokecatch-release" --expected-tag "$RELEASE_TAG")
+          echo "zip_path=$zip_path" >> "$GITHUB_OUTPUT"
+
+      - name: Attach ZIP to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          ZIP_PATH: ${{ steps.package.outputs.zip_path }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$RELEASE_TAG" "$ZIP_PATH" --clobber

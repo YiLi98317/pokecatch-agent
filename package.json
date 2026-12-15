@@ -10,6 +10,7 @@
     "observe:start": "node dist/observer.js --bootstrap",
     "capture": "node dist/capture.js",
     "extension:check": "node --check extension/background.js && node --check extension/content.js && node --check extension/sidepanel.js",
+    "extension:package": "python3 scripts/package-extension.py",
     "start": "node dist/index.js",
     "test": "node --test"
   },

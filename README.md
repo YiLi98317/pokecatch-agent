@@ -15,3 +15,17 @@ npm install
 npm run build
 npm run extension:check
 ```
+
+## Extension releases
+
+1. Update `version` in `extension/manifest.json` and commit the release changes.
+2. Create a GitHub Release using the matching tag, such as `v0.1.0` for version `0.1.0`.
+3. Publish the release. The **Attach extension ZIP** workflow packages the files
+   from that tag and attaches `pokecatch-helper-<version>-unpacked.zip` to the release.
+
+Recipients can extract the ZIP, open `chrome://extensions`, enable Developer mode,
+and select **Load unpacked** for the `pokecatch-helper` folder containing
+`manifest.json`. The asset appears after the workflow finishes.
+
+To build the same ZIP locally, run `npm run extension:package` with Python 3
+available. It writes the archive to `releases/`.
