@@ -17,12 +17,6 @@ $("#target").addEventListener("change", async () => {
   await send({ type: "SET_TARGET", target });
 });
 
-$("#rawDetails").addEventListener("toggle", async () => {
-  if (!$("#rawDetails").open) return;
-  const data = await send({ type: "GET_RAW" });
-  if (data) $("#raw").textContent = JSON.stringify(data, null, 2);
-});
-
 $("#captureToggle").addEventListener("change", async () => {
   const target = $("#target").value.trim();
   await send({ type: "SET_CAPTURE", enabled: $("#captureToggle").checked, target });
@@ -120,7 +114,6 @@ function render(state) {
   $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
   renderQueue(state.pendingTeamSwaps || []);
   renderEvents(state.events || []);
-  $("#raw").textContent = JSON.stringify(state.raw || {}, null, 2);
   renderConnection();
 }
 
@@ -128,7 +121,7 @@ function renderCycle(groups) {
   const node = $("#cycle");
   node.replaceChildren();
   if (!groups.length) {
-    node.textContent = lastState?.raw?.savedLoopKeys === null ? "无法读取游戏存档" : "未选择循环关卡";
+    node.textContent = lastState?.savedLoopKeys === null ? "无法读取游戏存档" : "未选择循环关卡";
     return;
   }
   for (const group of groups) {
@@ -177,11 +170,8 @@ function renderEvents(events) {
   for (const event of [...events].filter(isRecentActivityEvent).reverse().slice(0, 30)) {
     const item = document.createElement("li");
     const time = event.at ? `${new Date(event.at).toLocaleTimeString()} · ` : "";
-    const description = event.kind === "defeat"
-      ? `在${event.location || "未知关卡"}被击败`
-      : event.kind === "stage"
-        ? `开始新关卡：${event.location || "未知关卡"}`
-        : `${event.shiny ? "异色" : ""}${event.pokemon} · ${event.action === "encounter" ? "遭遇" : event.action === "failed" ? "未捕获" : "捕获"}`;
+    const outcome = ({ encounter: "遭遇中", capture: "已捕获", failed: "未捕获", unknown: "未捕获" })[event.action];
+    const description = `异色 ${formatPokemonName(event.pokemon)} · ${outcome}`;
     item.textContent = `${time}${description}`;
     node.append(item);
   }
@@ -193,13 +183,18 @@ function renderEvents(events) {
   }
 }
 
+function formatPokemonName(pokemon) {
+  const match = /^#(\d+)$/.exec(pokemon);
+  if (!match) return pokemon;
+  const names = pokemonSpeciesNames[match[1]];
+  if (!names) return pokemon;
+  const label = names[0];
+  return label ? `${label} (#${match[1]})` : pokemon;
+}
+
 function isRecentActivityEvent(event) {
-  return Boolean(event && (
-    (event.kind === "wild" && typeof event.pokemon === "string" && (
-      event.action === "capture" || (event.shiny && ["encounter", "failed"].includes(event.action))
-    ))
-    || ["defeat", "stage"].includes(event.kind)
-  ));
+  return Boolean(event && event.kind === "wild" && event.shiny &&
+    typeof event.pokemon === "string" && ["encounter", "capture", "failed", "unknown"].includes(event.action));
 }
 
 function renderConnection() {

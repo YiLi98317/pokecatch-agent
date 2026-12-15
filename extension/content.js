@@ -17,21 +17,17 @@
     unova: [66, [18, 22, 27, 32, 38, 43, 48, 55, 58, 63, 70, 83, 88, 93, 95, 100, 100, 100]],
     kalos: [84, [18, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 83, 88, 93, 95, 100, 100]],
   };
-  const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], raw: {} };
+  const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
   let storageReady = false;
   let stopCapture = false;
   let loopPromise = null;
-  let lastEncounterKey = "";
-  let pendingWildEncounter = null;
-  let lastObservedStage = "";
-  let lastObservedStageStep = null;
-  let lastDefeatVisible = false;
   let cachedCycleMap = [];
   let ownsStageCycle = false;
-  let lastRawVisibleText = "";
   let rotationBusy = false;
   let lastRotationStepKey = "";
   let cachedSavedGame = null;
+  let cachedBattle = null;
+  let observedBattleUids = new Set();
   let cachedSavedLoops = null;
   let rotationBlocked = false;
   let capturePreparing = false;
@@ -45,13 +41,14 @@
   document.addEventListener("pokecatch-helper-save-written", () => {
     refreshSavedGameCache();
     if (!storageReady) return;
+    reconcileShinyActivities();
     if (state.pendingTeamSwaps.length) reconcilePendingSwaps(cachedSavedGame);
     if (state.autoLevelEnabled) checkRotationAtStep(cachedSavedGame);
     refreshState();
   });
   refreshSavedGameCache();
 
-  try { chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], pokeCatchRaw: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [] }, (stored) => {
+  try { chrome.storage.local.get({ target: "大针蜂", pokeCatchEvents: [], autoLevelTeamEnabled: false, pendingTeamSwaps: [], pokeCatchCycleMap: [] }, (stored) => {
     state.target = stored.target === "Beedrill" ? "大针蜂" : String(stored.target || "大针蜂");
     safeStorageSet({ target: state.target });
     state.events = Array.isArray(stored.pokeCatchEvents)
@@ -61,13 +58,14 @@
       }))
       : [];
     safeStorageSet({ pokeCatchEvents: state.events });
-    state.rawObservations = Array.isArray(stored.pokeCatchRaw) ? stored.pokeCatchRaw.slice(-200) : [];
+    chrome.storage.local.remove("pokeCatchRaw");
     state.autoLevelEnabled = Boolean(stored.autoLevelTeamEnabled);
     state.pendingTeamSwaps = Array.isArray(stored.pendingTeamSwaps) ? stored.pendingTeamSwaps : [];
     cachedCycleMap = Array.isArray(stored.pokeCatchCycleMap) ? stored.pokeCatchCycleMap : [];
     chrome.storage.local.remove("pokeCatchCycleStages");
     state.rotationStatus = state.autoLevelEnabled ? rotationStatusText() : "已关闭。";
     storageReady = true;
+    reconcileShinyActivities();
     refreshState();
     if (state.autoLevelEnabled) checkRotationAtStep(readSavedGameState());
   }); } catch {}
@@ -75,10 +73,6 @@
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "GET_STATE") {
       sendResponse(snapshot());
-      return false;
-    }
-    if (message?.type === "GET_RAW") {
-      sendResponse({ observations: state.rawObservations || [], latest: snapshot().raw });
       return false;
     }
     if (message?.type === "CLEAR_EVENTS") {
@@ -113,10 +107,6 @@
       state.target = String(message.target || state.target || "大针蜂").trim();
       if (message.enabled && !state.captureActive) {
         stopCapture = false;
-        state.events = [];
-        lastEncounterKey = "";
-        pendingWildEncounter = null;
-        safeStorageSet({ pokeCatchEvents: [] });
         state.captureActive = true;
         state.phase = "启动中";
         state.message = `正在准备捕捉路线：${state.target}。`;
@@ -133,14 +123,7 @@
   });
 
   function snapshot() {
-    return JSON.parse(JSON.stringify({
-      ...state,
-      raw: {
-        ...state.raw,
-        visibleText: document.body?.innerText?.slice(0, 8000) || "",
-        observationCount: (state.rawObservations || []).length,
-      },
-    }));
+    return JSON.parse(JSON.stringify(state));
   }
 
   function publish() {
@@ -162,6 +145,7 @@
   function refreshSavedGameCache() {
     try {
       const saved = JSON.parse(localStorage.getItem("gachamon-save-v1") || "null");
+      cachedBattle = saved?.adv?.battle || null;
       cachedSavedLoops = Array.isArray(saved?.adv?.loops) ? saved.adv.loops.map(String) : null;
       cachedSavedGame = saved && Array.isArray(saved.team) && Array.isArray(saved.mons) ? {
         chapter: saved.adv?.chapter ?? null,
@@ -175,6 +159,7 @@
       } : null;
     } catch {
       cachedSavedGame = null;
+      cachedBattle = null;
       cachedSavedLoops = null;
     }
   }
@@ -238,7 +223,6 @@
     const screen = currentScreen();
     const savedLoopKeys = readSavedLoopKeys();
     const savedGame = readSavedGameState();
-    const encounter = parseEncounter(text);
     state.stage = currentStage || stageFromHeader(text) || state.stage;
     state.levelCap = currentLevelCap(savedGame);
     state.progress = progressMatch ? { step: Number(progressMatch[1]), total: Number(progressMatch[2]), percent: progressMatch[3] ? Number(progressMatch[3]) : null } : null;
@@ -260,104 +244,52 @@
       if (state.pendingTeamSwaps.length) state.rotationStatus = rotationStatusText();
       else state.rotationStatus = rotationStatusText();
     }
-    state.raw = { title: document.title, url: location.href, sampledAt: new Date().toISOString(), savedLoopKeys };
-    const activityStage = document.querySelector(".mp-det h3")?.textContent?.trim() || state.stage;
-    const familyExperience = /家族\s*(?:经验|EXP)|family\s*exp/i.test(text);
-    if (encounter) {
-      const eventKey = JSON.stringify([activityStage, state.progress?.step, encounter.pokemon, encounter.shiny]);
-      pendingWildEncounter = { ...encounter, key: eventKey, stage: activityStage };
-      if (encounter.shiny && eventKey !== lastEncounterKey && !familyExperience) {
-        addActivity({ kind: "wild", action: "encounter", pokemon: encounter.pokemon, shiny: true, key: `${eventKey}:encounter` });
-      }
-      lastEncounterKey = eventKey;
-    } else {
-      lastEncounterKey = "";
-    }
-    const captureCandidate = pendingWildEncounter && isPokemonCaptured(text, pendingWildEncounter.pokemon);
-    if (captureCandidate && !familyExperience) {
-      addActivity({ kind: "wild", action: "capture", pokemon: pendingWildEncounter.pokemon, shiny: pendingWildEncounter.shiny, key: `${pendingWildEncounter.key}:capture` });
-      pendingWildEncounter = null;
-    }
-    if (pendingWildEncounter && pendingWildEncounter.shiny && /逃走|逃跑|逃掉|没能捕获|捕获失败|未能捕获|没有抓住/.test(text)) {
-      addActivity({ kind: "wild", action: "failed", pokemon: pendingWildEncounter.pokemon, shiny: true, key: `${pendingWildEncounter.key}:failed` });
-      pendingWildEncounter = null;
-    }
-    const defeated = text.includes("你的队伍全部倒下了");
-    if (defeated && !lastDefeatVisible) {
-      const location = visibleGameLocation(text) || activityStage || stageFromHeader(text) || "未知关卡";
-      const defeatKey = `defeat:${location}:${Date.now()}`;
-      addActivity({ kind: "defeat", key: defeatKey, location });
-    }
-    lastDefeatVisible = defeated;
-    const stageStep = state.progress?.step ?? null;
-    if (screen === "progress" && activityStage && stageStep === 1 && (lastObservedStage !== activityStage || lastObservedStageStep !== 1)) {
-      addActivity({ kind: "stage", key: `stage:${activityStage}:${Date.now()}`, location: activityStage });
-    }
-    if (screen === "progress") {
-      lastObservedStage = activityStage || lastObservedStage;
-      lastObservedStageStep = stageStep;
-    }
-    if (text !== lastRawVisibleText) {
-      state.rawObservations ||= [];
-      state.rawObservations.push({
-        at: state.raw.sampledAt,
-        title: document.title,
-        url: location.href,
-        changedLines: newlyVisibleLines(lastRawVisibleText, text),
-        visibleText: text.slice(0, 8000),
-      });
-      state.rawObservations = state.rawObservations.slice(-200);
-      lastRawVisibleText = text;
-      safeStorageSet({ pokeCatchRaw: state.rawObservations });
-    }
+    state.savedLoopKeys = savedLoopKeys;
     publish();
   }
 
-  function addActivity(event) {
-    if (event.key && state.events.some((item) => item.key === event.key)) return;
-    state.events.push({ ...event, at: new Date().toISOString() });
-    state.events = state.events.slice(-100);
-    safeStorageSet({ pokeCatchEvents: state.events });
-  }
-
-  function newlyVisibleLines(previous, current) {
-    const oldLines = new Set(previous.split("\n").map((line) => line.trim()).filter(Boolean));
-    return current.split("\n").map((line) => line.trim()).filter((line) => line.length > 1 && !oldLines.has(line)).slice(-30);
+  // Battle enemies have per-instance UIDs. A successful capture preserves the
+  // UID in mons. After the enemy leaves, no matching owned UID means
+  // the encounter was not captured in the observed save.
+  function reconcileShinyActivities() {
+    if (!storageReady || !cachedSavedGame) return;
+    const enemies = ["wild", "static"].includes(cachedBattle?.kind) && Array.isArray(cachedBattle.enemies)
+      ? cachedBattle.enemies.filter((mon) => mon?.shiny && mon.uid != null && mon.id != null)
+      : [];
+    const currentUids = new Set(enemies.map((mon) => String(mon.uid)));
+    const owned = new Set(cachedSavedGame.mons.filter((mon) => mon?.shiny && mon.uid != null).map((mon) => String(mon.uid)));
+    let changed = false;
+    for (const mon of enemies) {
+      const uid = String(mon.uid);
+      const key = `shiny:${uid}`;
+      if (!observedBattleUids.has(uid) && !state.events.some((event) => event.key === key)) {
+        state.events.push({ kind: "wild", shiny: true, pokemon: `#${mon.id}`, uid, key,
+          action: owned.has(uid) ? "capture" : "encounter", at: new Date().toISOString() });
+        changed = true;
+      }
+    }
+    for (const event of state.events) {
+      if (!event.uid || event.action === "capture") continue;
+      const action = owned.has(event.uid) ? "capture" : currentUids.has(event.uid) ? "encounter" : "failed";
+      if (event.action !== action) {
+        event.action = action;
+        changed = true;
+      }
+    }
+    observedBattleUids = currentUids;
+    if (changed) {
+      state.events = state.events.slice(-100);
+      safeStorageSet({ pokeCatchEvents: state.events });
+    }
   }
 
   function isRecentActivityEvent(event) {
-    return Boolean(event && (
-      (event.kind === "wild" && typeof event.pokemon === "string" && (
-        event.action === "capture" || (event.shiny && ["encounter", "failed"].includes(event.action))
-      ))
-      || ["defeat", "stage"].includes(event.kind)
-    ));
+    return Boolean(event && event.kind === "wild" && event.shiny &&
+      typeof event.pokemon === "string" && ["encounter", "capture", "failed", "unknown"].includes(event.action));
   }
 
   function stageFromHeader(text) {
     return text.match(/(?:关都|城都|丰缘|神奥|合众|卡洛斯)\s*·\s*第\s*\d+章\s*\n([^\n]+)/)?.[1]?.trim() || null;
-  }
-
-  function visibleGameLocation(text) {
-    return text.match(/[一二三四五六七八九十\d]+号道路/)?.[0]
-      || text.match(/[\u4e00-\u9fa5]{2,8}(?:森林|洞窟|道馆|宝可梦中心)/)?.[0]
-      || null;
-  }
-
-  function parseEncounter(text) {
-    const line = text.split("\n").find((item) => /野生的.+出现了[！!]?/.test(item));
-    if (!line) return null;
-    const match = line.match(/(?:野生的\s*)?([^\n！!]{1,24}?)出现了[！!]?/);
-    if (!match) return null;
-    const rawName = match[1].trim();
-    const shiny = /异色|闪光|shiny/i.test(rawName);
-    const pokemon = rawName.replace(/^(?:异色|闪光|shiny)\s*/i, "").trim();
-    return pokemon ? { pokemon, shiny } : null;
-  }
-
-  function isPokemonCaptured(text, pokemon) {
-    const escaped = pokemon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?:捕获了|捕获到|收服了)\\s*${escaped}|caught\\s+${escaped}`, "i").test(text);
   }
 
   function readVisibleTeam(lines) {
@@ -436,9 +368,6 @@
     if (!startButton) throw new Error("找不到当前关卡的开始按钮。");
     const startedStage = document.querySelector(".mp-det h3")?.textContent?.trim() || state.stage || "未知关卡";
     state.stage = startedStage;
-    addActivity({ kind: "stage", key: `stage:${startedStage}:${Date.now()}`, location: startedStage });
-    lastObservedStage = startedStage;
-    lastObservedStageStep = 1;
     startButton.click();
     capturePreparing = false;
     state.phase = "运行中";
