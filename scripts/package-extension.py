@@ -41,7 +41,7 @@ def main():
             files.append((path, relative))
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    output = args.output_dir.resolve() / f"pokecatch-helper-{version}-unpacked.zip"
+    output = args.output_dir.resolve() / f"pokecatch-helper-{version}.zip"
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for path, relative in files:
             archive.write(path, (Path("pokecatch-helper") / relative).as_posix())
