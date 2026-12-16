@@ -27,7 +27,7 @@
     { family: "roam", name: "漫游加成", key: "rowap-berry", label: "Rowap", effect: "漫游时长 ×2" },
     { family: "horde", name: "群聚加成", key: "pomeg-berry", label: "Pomeg", effect: "群聚概率 ×2" },
   ];
-  const state = { captureActive: false, captureMode: "route", autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
+  const state = { captureActive: false, captureMode: "route", autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", errorMessage: "", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
   state.berryAutomation = { enabled: false, optional: [], rows: [], status: "已关闭。" };
   let berrySettings = { enabled: false, optional: [] };
   let berryLastAttempt = 0;
@@ -217,6 +217,7 @@
       state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
       if (message.enabled && !state.captureActive) {
         state.captureMode = "route";
+        state.errorMessage = "";
         stopCapture = false;
         state.captureActive = true;
         state.phase = "启动中";
@@ -235,10 +236,11 @@
       state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target);
       if (message.enabled && !state.captureActive) {
         state.captureMode = "roaming";
+        state.errorMessage = "";
         stopCapture = false;
         state.captureActive = true;
         state.phase = "启动中";
-        state.message = `正在追踪${state.target}的漫游位置。`;
+        state.message = "";
         loopPromise = runCaptureLoop().catch(error => fail(error)).finally(() => { loopPromise = null; });
       } else if (!message.enabled && state.captureActive && state.captureMode === "roaming") stopCapture = true;
       sendResponse(snapshot());
@@ -289,6 +291,7 @@
         items: saved.items && typeof saved.items === "object" ? saved.items : null,
         buffs: saved.buffs && typeof saved.buffs === "object" ? saved.buffs : null,
         roam: saved.roam && typeof saved.roam === "object" ? saved.roam : null,
+        legTries: saved.legTries && typeof saved.legTries === "object" ? saved.legTries : null,
         roamBattle: saved.adv?.battle?.roam ?? null,
         chapter: saved.adv?.chapter ?? null,
         paused: Boolean(saved.adv?.paused),
@@ -378,7 +381,10 @@
     state.captureDetails = capture?.details || "暂无捕获率数据。";
     state.currentEncounter = globalThis.PokeCatchPlanner?.currentRun(state.targetId, savedGame) || null;
     state.planStatus = capturePlan?.reason || null;
-    state.roamingStatus = roamingActive ? `漫游目标位于 ${capturePlan.best.name}，剩余约 ${Math.ceil((roamPlan.until - gameClockNow()) / 60000)} 分钟。${savedGame?.roamBattle === Number(state.targetId) ? " 正在与目标战斗。" : ""}` : null;
+    state.roamingEncounterCount = savedGame?.legTries
+      ? Number(savedGame.legTries[String(state.targetId)]) || 0
+      : null;
+    state.roamingStatus = roamingActive ? `漫游目标位于 ${capturePlan.best.name}，剩余约 ${Math.ceil((roamPlan.until - gameClockNow()) / 60000)} 分钟。` : null;
     const chapter = globalThis.PokeCatchEncounterIndex?.chapters[savedGame?.chapter];
     state.stage = chapter?.label || chapter?.name || null;
     state.levelCap = currentLevelCap(savedGame);

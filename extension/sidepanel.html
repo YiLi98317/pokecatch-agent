@@ -22,15 +22,18 @@
         <input id="target" value="大针蜂" autocomplete="off" list="pokemonTargets">
         <datalist id="pokemonTargets"></datalist>
       </div>
-      <div class="capture-modes">
-        <label class="switch-row" for="captureToggle">
-          <span><strong>普通自动捕捉</strong><small>按普通野生遭遇率选择关卡</small></span>
-          <input id="captureToggle" type="checkbox" role="switch" aria-label="普通自动捕捉">
-        </label>
-        <label class="switch-row" for="roamCaptureToggle">
-          <span><strong>传说漫游捕捉</strong><small>追踪存档中的当前漫游位置</small></span>
-          <input id="roamCaptureToggle" type="checkbox" role="switch" aria-label="传说漫游捕捉">
-        </label>
+    </section>
+
+    <section class="capture-panel normal-panel">
+      <div class="mode-heading">
+        <div class="mode-title-row">
+          <h2>普通自动捕捉</h2>
+          <span class="info-help" tabindex="0" aria-label="普通自动捕捉说明">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <span class="help-text" role="tooltip">按普通野生遭遇率选择关卡。</span>
+          </span>
+        </div>
+        <input id="captureToggle" type="checkbox" role="switch" aria-label="普通自动捕捉">
       </div>
       <p id="message" class="muted"></p>
       <dl id="captureRates" hidden>
@@ -43,6 +46,24 @@
       </dl>
       <p id="planStatus" class="muted"></p>
       <p id="captureBerryStatus" class="muted"></p>
+    </section>
+
+    <section class="capture-panel roaming-panel">
+      <div class="mode-heading">
+        <div class="mode-title-row">
+          <h2>传说漫游捕捉</h2>
+          <span class="info-help" tabindex="0" aria-label="传说漫游捕捉说明">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <span class="help-text" role="tooltip">追踪当前漫游位置；遭遇结束后自动重启本轮。</span>
+          </span>
+        </div>
+        <input id="roamCaptureToggle" type="checkbox" role="switch" aria-label="传说漫游捕捉">
+      </div>
+      <p id="roamMessage" class="muted"></p>
+      <p id="roamStatus" class="muted"></p>
+      <p id="roamEncounterCount" class="muted"></p>
+      <p id="roamCaptureBerryStatus" class="muted"></p>
+      <p id="roamBerryStatus" class="muted"></p>
     </section>
 
     <section>

@@ -45,6 +45,14 @@
           captureRow.quantity > 0 || captureRow.fallbackQuantity > 0 ? "正在准备使用捕获树果。" :
           captureRow.activeKey ? "普通蔓莓果加成已生效。" : "背包中没有可用的捕获树果。";
       } else ctx.state.captureBerryStatus = null;
+      const roamingRow = rows.find(b => b.key === "rowap-berry");
+      if (ctx.state.captureActive && ctx.capturePlan?.best?.roaming && roamingRow) {
+        ctx.state.roamingBerryStatus = ctx.berryNavigationFailed ? "无法打开消耗品，未确认使用漫游时长树果。" :
+          ctx.berryPending?.family === "roam" ? "正在等待存档确认漫游时长树果。" :
+          roamingRow.activeKey === "rowap-berry" ? "漫游时长加成已生效。" :
+          roamingRow.quantity > 0 ? "正在准备使用漫游时长树果。" :
+          "背包中没有可用的漫游时长树果。";
+      } else ctx.state.roamingBerryStatus = null;
       ctx.state.berryAutomation = {
         enabled: ctx.berrySettings.enabled, optional: [...ctx.berrySettings.optional], rows,
         status: !ctx.berrySettings.enabled && ctx.state.captureActive && ctx.capturePlan?.best ? "自动捕捉期间按计划使用树果。" : !ctx.berrySettings.enabled ? "已关闭。" : !saved?.items || !saved?.buffs ? "等待读取游戏存档。" : "自动维持已启用的加成，耗尽后暂停。",

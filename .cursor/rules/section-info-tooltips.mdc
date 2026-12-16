@@ -1,0 +1,11 @@
+---
+description: Keep side-panel section help in a title-adjacent info tooltip
+alwaysApply: true
+---
+
+# Side-panel section tooltips
+
+- When adding a new section or substantially changing an existing section in the extension side panel, put an info icon immediately after the section title.
+- Put that section's explanatory text in the icon's tooltip, not in a separate description paragraph beneath the title.
+- Reuse the existing `.info-help`, `.info-icon`, and `.help-text` markup and styles from `extension/sidepanel.html` and `extension/sidepanel.css`.
+- Give the help control an accessible `aria-label`, mark the decorative icon `aria-hidden="true"`, and use `role="tooltip"` for tooltip text.

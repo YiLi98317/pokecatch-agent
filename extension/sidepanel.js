@@ -357,13 +357,23 @@ function render(state) {
   $("#roamCaptureToggle").disabled = Boolean(state.captureActive && state.captureMode !== "roaming");
   $("#captureToggle").checked = Boolean(state.captureActive && state.captureMode !== "roaming");
   $("#roamCaptureToggle").checked = Boolean(state.captureActive && state.captureMode === "roaming");
-  $("#captureRates").hidden = !state.captureActive;
+  const roaming = state.captureMode === "roaming";
+  $("#captureRates").hidden = !state.captureActive || roaming;
   $("#rotationToggle").checked = Boolean(state.autoLevelEnabled);
   $("#runBadge").textContent = state.phase || "空闲";
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
-  $("#message").textContent = state.message === "自动捕捉已关闭。" ? "" : state.message || "";
-  $("#planStatus").textContent = state.roamingStatus || state.planStatus || "";
-  $("#captureBerryStatus").textContent = state.captureBerryStatus || "";
+  $("#message").textContent = roaming || state.message === "自动捕捉已关闭。" ? "" : state.message || "";
+  $("#planStatus").textContent = state.planStatus || "";
+  $("#captureBerryStatus").textContent = roaming ? "" : state.captureBerryStatus || "";
+  const roamingError = roaming && Boolean(state.errorMessage) && (state.phase === "错误" || state.phase === "error");
+  $("#roamMessage").textContent = roamingError ? state.errorMessage : "";
+  $("#roamMessage").classList.toggle("error-message", roamingError);
+  $("#roamStatus").textContent = state.roamingStatus || "";
+  $("#roamEncounterCount").textContent = roaming && state.targetId
+    ? `累计漫游遭遇次数：${Number.isFinite(state.roamingEncounterCount) ? state.roamingEncounterCount : "暂无存档记录"}`
+    : "";
+  $("#roamCaptureBerryStatus").textContent = roaming ? state.captureBerryStatus || "" : "";
+  $("#roamBerryStatus").textContent = roaming ? state.roamingBerryStatus || "" : "";
   $("#captureChance").textContent = state.captureChance || "暂无可用数据";
   $("#captureHelp").textContent = state.captureDetails || "暂无捕获率数据。";
   const run = state.currentEncounter;

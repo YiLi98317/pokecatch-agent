@@ -47,10 +47,15 @@ input[role=switch]:focus-visible,.info-help summary:focus-visible{outline:2px so
 .chance-help [role=tooltip]{left:auto;right:0;width:min(190px,65vw)}
 .target-control{display:block}
 .target-control input:not([type=checkbox]){flex:1;min-width:0}
-.capture-modes{display:grid;gap:10px;margin-top:10px}
-.capture-modes .switch-row{margin:0;padding:10px 11px;border:1px solid #293545;border-radius:7px;background:#10151d}
-.capture-modes .switch-row span{min-width:0}
-.capture-modes .switch-row small{margin-top:3px;line-height:1.35}
+.mode-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mode-heading h2{margin:0}
+.mode-title-row{display:flex;align-items:center;gap:8px;min-width:0}
+.mode-heading input[role=switch]{appearance:none;-webkit-appearance:none;flex:none;width:36px;height:20px;margin:0;border:1px solid #526174;border-radius:999px;background:#394657;position:relative;cursor:pointer}
+.mode-heading input[role=switch]::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#e7edf5;transition:transform .15s ease}
+.mode-heading input[role=switch]:checked{background:#378bd1;border-color:#69b7f3}
+.mode-heading input[role=switch]:checked::after{transform:translateX(16px);background:white}
+.normal-panel #message:empty,.roaming-panel p:empty{display:none}
+.roaming-panel #roamMessage.error-message{color:#ff8585}
 .save-section>p{margin:0 0 6px}
 .save-section #saveExportStatus:empty{display:none}
 .diagnostics-section{min-width:0}

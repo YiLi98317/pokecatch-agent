@@ -8,7 +8,7 @@
       if (!button) throw new Error("找不到游戏操作按钮。");
       button.click();
     };
-    async function applyChapter(chapter) {
+    async function applyChapter(chapter, { restart = false } = {}) {
       ctx.capturePreparing = true;
       try {
         clickButton(/^进度$/);
@@ -46,22 +46,33 @@
           throw new Error("游戏存档尚未确认目标循环设置。");
         }
         const saved = ctx.cachedSavedGame;
+        const previousNode = saved?.node;
+        const previousRuns = saved?.runs;
         const control = await loopControl(key);
         const row = control?.closest(".mp-row");
         if (!row) throw new Error("找不到目标关卡操作按钮。");
         row.click();
         await ctx.sleep(250);
         const buttons = [...document.querySelectorAll(".mp-det button")]
-          .filter(el => ctx.isVisible(el) && /^(重新开始|继续|开始)$/.test(el.textContent?.trim() || ""));
-        const start = (saved?.chapter === chapter && buttons.find(el => el.textContent.trim() === "继续")) ||
-          buttons.find(el => el.textContent.trim() === "开始") ||
-          buttons.find(el => el.textContent.trim() === "重新开始") || buttons.find(el => el.textContent.trim() === "继续");
+          .filter(el => ctx.isVisible(el) && /(重玩本章|重新开始|继续|开始)/.test(el.textContent?.trim() || ""));
+        const action = (label) => buttons.find(el => (el.textContent?.trim() || "").includes(label));
+        const replay = action("重玩本章");
+        const restartButton = action("重新开始");
+        const continueButton = action("继续");
+        const start = restart
+          // Off stage, the game offers replay; in the active stage, it offers
+          // restart and continue. Both begin a fresh roaming search run.
+          ? replay || restartButton
+          : (saved?.chapter === chapter && continueButton) ||
+          action("开始") || replay || restartButton || continueButton;
         if (!start) throw new Error("找不到目标关卡的开始按钮。");
         start.click();
         for (let attempt = 0; attempt < 20; attempt++) {
           await ctx.sleep(250);
           const updated = ctx.cachedSavedGame;
-          if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0) return;
+          const restarted = !restart || updated?.runs !== previousRuns ||
+            (Number.isInteger(previousNode) && Number.isInteger(updated?.node) && updated.node < previousNode);
+          if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0 && restarted) return;
         }
         throw new Error("已点击开始，但游戏存档尚未确认目标关卡运行。");
       } finally {
@@ -80,9 +91,13 @@
       if (!plan?.best) throw new Error(plan?.reason || "无法计算目标关卡。");
       if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("目标当前没有有效的漫游位置。");
       let selected = plan.best.chapter;
+      // If the target chapter is already active, the normal path chooses
+      // Continue and preserves the user's in-progress run or battle.
       await applyChapter(selected);
+      let roamingBattleSeen = false;
+      let roamingBattleMissingPasses = 0;
       ctx.state.phase = "运行中";
-      ctx.state.message = `正在捕捉${ctx.state.target}。循环已设为所选关卡。`;
+      if (ctx.state.captureMode !== "roaming") ctx.state.message = `正在捕捉${ctx.state.target}。循环已设为所选关卡。`;
       ctx.updateBerryAutomation();
       ctx.publish();
       while (!ctx.stopCapture) {
@@ -93,10 +108,29 @@
         if (captured) {
           ctx.state.captureActive = false;
           ctx.state.phase = "已捕获";
-          ctx.state.message = `已捕获${ctx.state.target}，自动捕捉已停止。`;
+          if (ctx.state.captureMode !== "roaming") ctx.state.message = `已捕获${ctx.state.target}，自动捕捉已停止。`;
           ctx.updateBerryAutomation();
           ctx.publish();
           return;
+        }
+        if (ctx.state.captureMode === "roaming") {
+          const inTargetBattle = Number(ctx.cachedSavedGame?.roamBattle) === Number(targetId);
+          if (inTargetBattle) {
+            roamingBattleSeen = true;
+            roamingBattleMissingPasses = 0;
+          } else if (roamingBattleSeen) {
+            roamingBattleMissingPasses++;
+            // Wait for two save observations after the battle disappears. This
+            // avoids restarting on a transient save between battle states.
+            if (roamingBattleMissingPasses >= 2 && !ctx.rotationBusy) {
+              roamingBattleSeen = false;
+              roamingBattleMissingPasses = 0;
+              await applyChapter(selected, { restart: true });
+              ctx.updateBerryAutomation();
+              ctx.publish();
+              continue;
+            }
+          }
         }
         plan = ctx.capturePlan;
         if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
@@ -104,14 +138,14 @@
         if (plan.best.chapter !== selected && !ctx.rotationBusy) {
           selected = plan.best.chapter;
           await applyChapter(selected);
-          ctx.state.message = `已根据当前条件更新${ctx.state.target}的捕捉关卡。`;
+          if (ctx.state.captureMode !== "roaming") ctx.state.message = `已根据当前条件更新${ctx.state.target}的捕捉关卡。`;
           ctx.updateBerryAutomation();
           ctx.publish();
         }
       }
       ctx.state.captureActive = false;
       ctx.state.phase = "空闲";
-      ctx.state.message = "已手动停止自动捕捉。";
+      if (ctx.state.captureMode !== "roaming") ctx.state.message = "已手动停止自动捕捉。";
       ctx.updateBerryAutomation();
       ctx.publish();
     }
@@ -121,6 +155,7 @@
       ctx.state.captureActive = false;
       ctx.state.phase = "错误";
       ctx.state.message = error instanceof Error ? error.message : String(error);
+      ctx.state.errorMessage = ctx.state.message;
       ctx.updateBerryAutomation();
       ctx.publish();
     }
