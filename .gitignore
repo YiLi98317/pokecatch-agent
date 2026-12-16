@@ -8,3 +8,4 @@ backups/
 releases/
 
 /docs/
+/debug/extension-diagnostics/*.json

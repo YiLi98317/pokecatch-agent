@@ -78,6 +78,7 @@
       ctx.refreshState();
       let plan = ctx.capturePlan;
       if (!plan?.best) throw new Error(plan?.reason || "无法计算目标关卡。");
+      if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("目标当前没有有效的漫游位置。");
       let selected = plan.best.chapter;
       await applyChapter(selected);
       ctx.state.phase = "运行中";
@@ -99,6 +100,7 @@
         }
         plan = ctx.capturePlan;
         if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
+        if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("漫游目标已离开当前地区或计时结束，自动追踪已停止。");
         if (plan.best.chapter !== selected && !ctx.rotationBusy) {
           selected = plan.best.chapter;
           await applyChapter(selected);

@@ -6,6 +6,14 @@
   if (runtimeId && window.__pokeCatchHelperLoaded === runtimeId) return;
   window.__pokeCatchHelperLoaded = runtimeId || true;
 
+  function reportRuntimeError(source, error) {
+    const message = error instanceof Error ? error.message : String(error || "Unknown error");
+    const stack = error instanceof Error ? error.stack || "" : "";
+    try { chrome.runtime.sendMessage({ type: "POKECATCH_DIAGNOSTIC", source, error: { message: message.slice(0, 1000), stack: stack.slice(0, 4000) } }); } catch {}
+  }
+  window.addEventListener("error", event => reportRuntimeError("content script", event.error || event.message));
+  window.addEventListener("unhandledrejection", event => reportRuntimeError("content script promise", event.reason));
+
   // Buff families and item keys from the game's BUFF_BERRIES configuration.
   const berryFamilies = [
     { family: "xp", name: "经验加成", key: "pinap-berry", label: "凰梨果", effect: "EXP ×1.25", required: true },
@@ -19,7 +27,7 @@
     { family: "roam", name: "漫游加成", key: "rowap-berry", label: "Rowap", effect: "漫游时长 ×2" },
     { family: "horde", name: "群聚加成", key: "pomeg-berry", label: "Pomeg", effect: "群聚概率 ×2" },
   ];
-  const state = { captureActive: false, autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
+  const state = { captureActive: false, captureMode: "route", autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
   state.berryAutomation = { enabled: false, optional: [], rows: [], status: "已关闭。" };
   let berrySettings = { enabled: false, optional: [] };
   let berryLastAttempt = 0;
@@ -130,6 +138,32 @@
       sendResponse(snapshot());
       return false;
     }
+    if (message?.type === "EXPORT_GAME_SAVE") {
+      try {
+        const raw = localStorage.getItem("gachamon-save-v1");
+        const save = raw ? JSON.parse(raw) : null;
+        if (!save || typeof save !== "object" || Array.isArray(save)) throw new Error("当前页面没有可导出的游戏存档。");
+        sendResponse({ ok: true, save, exportedAt: new Date().toISOString() });
+      } catch (error) {
+        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+      return false;
+    }
+    if (message?.type === "RESTORE_GAME_SAVE") {
+      try {
+        const save = message.save;
+        if (!save || typeof save !== "object" || Array.isArray(save) || !Array.isArray(save.mons) || !Array.isArray(save.team) || !save.adv || typeof save.adv !== "object") {
+          throw new Error("备份文件不是有效的 Poke'Catch 存档。");
+        }
+        if (state.captureActive || rotationBusy || berryNavigating) throw new Error("请先停止自动化，再恢复本地存档。");
+        localStorage.setItem("gachamon-save-v1", JSON.stringify(save));
+        sendResponse({ ok: true });
+        setTimeout(() => location.reload(), 50);
+      } catch (error) {
+        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+      return false;
+    }
     if (message?.type === "CLEAR_EVENTS") {
       state.events = [];
       safeStorageSet({ pokeCatchEvents: [] });
@@ -182,6 +216,7 @@
       state.target = String(message.target || state.target || "大针蜂").trim();
       state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
       if (message.enabled && !state.captureActive) {
+        state.captureMode = "route";
         stopCapture = false;
         state.captureActive = true;
         state.phase = "启动中";
@@ -192,6 +227,20 @@
       state.phase = "停止中";
       state.message = "将在当前操作完成后停止。";
       }
+      sendResponse(snapshot());
+      return false;
+    }
+    if (message?.type === "SET_ROAM_CAPTURE") {
+      state.target = String(message.target || state.target || "大针蜂").trim();
+      state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target);
+      if (message.enabled && !state.captureActive) {
+        state.captureMode = "roaming";
+        stopCapture = false;
+        state.captureActive = true;
+        state.phase = "启动中";
+        state.message = `正在追踪${state.target}的漫游位置。`;
+        loopPromise = runCaptureLoop().catch(error => fail(error)).finally(() => { loopPromise = null; });
+      } else if (!message.enabled && state.captureActive && state.captureMode === "roaming") stopCapture = true;
       sendResponse(snapshot());
       return false;
     }
@@ -239,6 +288,8 @@
       cachedSavedGame = saved && Array.isArray(saved.team) && Array.isArray(saved.mons) ? {
         items: saved.items && typeof saved.items === "object" ? saved.items : null,
         buffs: saved.buffs && typeof saved.buffs === "object" ? saved.buffs : null,
+        roam: saved.roam && typeof saved.roam === "object" ? saved.roam : null,
+        roamBattle: saved.adv?.battle?.roam ?? null,
         chapter: saved.adv?.chapter ?? null,
         paused: Boolean(saved.adv?.paused),
         dex: saved.dex || {},
@@ -263,6 +314,14 @@
 
   function readSavedGameState() { return cachedSavedGame; }
 
+  // The game clock is a monotonic server-adjusted epoch. Clock.now() persists
+  // its latest value under this same-origin key; use it as a floor on Date.now.
+  function gameClockNow() {
+    let persisted = 0;
+    try { persisted = Number(localStorage.getItem("pokecatch.clock")) || 0; } catch {}
+    return Math.max(Date.now(), persisted);
+  }
+
   function groupLoopStages(keys) {
     const labels = new Map(cachedCycleMap.map((item) => [String(item.key), item]));
     const groups = new Map();
@@ -285,12 +344,16 @@
     return ({ kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众", kalos: "卡洛斯" })[key] || null;
   }
 
-  function estimateCaptureChance(targetId, savedGame) {
+  function estimateCaptureChance(targetId, savedGame, roaming = false) {
     const rate = globalThis.PokeCatchSpeciesRates?.[targetId];
     if (!rate || !savedGame?.buffs) return null;
     const buff = savedGame.buffs.capture;
     const active = Number(buff?.until) > Date.now() ? buff.key : null;
     const multiplier = ({ "golden-razz-berry": 1.5, "razz-berry": 1.25 })[active] || 1;
+    if (roaming) {
+      const chance = 0.04 * multiplier;
+      return { label: (chance * 100).toFixed(1) + "%", details: `漫游传说基础率 4% × 捕获加成 ${multiplier}。` };
+    }
     const base = rate[1] ? 3 / 255 : rate[0] * 0.6 / 255;
     const chance = Math.min(0.6 * multiplier, base * multiplier);
     return {
@@ -303,11 +366,19 @@
     const savedGame = readSavedGameState();
     const savedLoopKeys = readSavedLoopKeys();
     capturePlan = globalThis.PokeCatchPlanner?.plan(state.targetId, savedGame) || null;
-    const capture = estimateCaptureChance(state.targetId, savedGame);
+    const roamPlan = state.captureMode === "roaming"
+      ? globalThis.PokeCatchPlanner?.planRoaming(state.targetId, savedGame, gameClockNow()) : null;
+    const roamingActive = Boolean(roamPlan);
+    if (roamPlan) {
+      const chapter = globalThis.PokeCatchEncounterIndex.chapters[roamPlan.chapter];
+      capturePlan = { ...capturePlan, best: { chapter: roamPlan.chapter, name: chapter.label || chapter.name, chance: null, unlocked: true, roaming: true, until: roamPlan.until }, reason: null, roaming: true };
+    }
+    const capture = estimateCaptureChance(state.targetId, savedGame, roamingActive);
     state.captureChance = capture?.label || null;
     state.captureDetails = capture?.details || "暂无捕获率数据。";
     state.currentEncounter = globalThis.PokeCatchPlanner?.currentRun(state.targetId, savedGame) || null;
     state.planStatus = capturePlan?.reason || null;
+    state.roamingStatus = roamingActive ? `漫游目标位于 ${capturePlan.best.name}，剩余约 ${Math.ceil((roamPlan.until - gameClockNow()) / 60000)} 分钟。${savedGame?.roamBattle === Number(state.targetId) ? " 正在与目标战斗。" : ""}` : null;
     const chapter = globalThis.PokeCatchEncounterIndex?.chapters[savedGame?.chapter];
     state.stage = chapter?.label || chapter?.name || null;
     state.levelCap = currentLevelCap(savedGame);

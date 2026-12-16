@@ -45,9 +45,21 @@ input[role=switch]:focus-visible,.info-help summary:focus-visible{outline:2px so
 .chance-help [role=tooltip]{display:none;position:absolute;z-index:5;top:100%;left:0;width:min(230px,65vw);padding:10px;border:1px solid #39485a;border-radius:6px;background:#202d3b;color:#dce8f3;box-shadow:0 4px 12px #0006;font:400 12px/1.5 system-ui;white-space:pre-line;text-align:left}
 .chance-help:hover [role=tooltip],.chance-help:focus-within [role=tooltip],.chance-help.pinned [role=tooltip]{display:block}
 .chance-help [role=tooltip]{left:auto;right:0;width:min(190px,65vw)}
-.target-control{display:flex;align-items:center;gap:10px}
+.target-control{display:block}
 .target-control input:not([type=checkbox]){flex:1;min-width:0}
-.target-control .switch-row{margin:0;flex:none}
+.capture-modes{display:grid;gap:10px;margin-top:10px}
+.capture-modes .switch-row{margin:0;padding:10px 11px;border:1px solid #293545;border-radius:7px;background:#10151d}
+.capture-modes .switch-row span{min-width:0}
+.capture-modes .switch-row small{margin-top:3px;line-height:1.35}
+.save-section>p{margin:0 0 6px}
+.save-section #saveExportStatus:empty{display:none}
+.diagnostics-section{min-width:0}
+.diagnostics-section>summary{font-size:13px}
+.diagnostics-section>p{margin:8px 0}
+.diagnostics-section pre{margin:0;padding:9px;border-radius:6px;background:#10151d}
+.diagnostics-actions{display:grid;gap:7px}
+.diagnostics-actions button{min-width:0}
+button:disabled{opacity:.55;cursor:wait}
 #message:empty{display:none}
 #message:empty+dl{margin-top:12px}
 #captureRates[hidden]{display:none}

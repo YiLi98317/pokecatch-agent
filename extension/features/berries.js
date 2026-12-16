@@ -23,8 +23,12 @@
         const active = saved?.buffs?.[berry.family];
         const until = Number(active?.until) || 0;
         const matching = active?.key === berry.key || Boolean(berry.fallback && active?.key === berry.fallback);
+        const plannedForCapture = ctx.state.captureActive && ctx.capturePlan?.best && (
+          berry.family === "capture" || berry.key === ctx.capturePlan.best.berry ||
+          (ctx.capturePlan.best.roaming && berry.key === "rowap-berry")
+        );
         return {
-          ...berry, enabled: Boolean(berry.required || (ctx.state.captureActive && ctx.capturePlan?.best && (berry.family === "capture" || berry.key === ctx.capturePlan.best.berry)) || ctx.berrySettings.optional.includes(berry.key)),
+          ...berry, enabled: Boolean(berry.required || plannedForCapture || ctx.berrySettings.optional.includes(berry.key)),
           quantity: saved?.items ? Number(saved.items[berry.key]) || 0 : null,
           fallbackQuantity: berry.fallback && saved?.items ? Number(saved.items[berry.fallback]) || 0 : 0,
           activeKey: until > now ? active?.key : null,
@@ -72,7 +76,14 @@
       }
       const upgradeCapture = Boolean(ctx.state.captureActive && ctx.capturePlan?.best &&
         captureRow?.activeKey === "razz-berry" && captureRow.quantity > 0);
-      const row = (upgradeCapture && captureRow) || rows.find((b) => b.enabled && (ctx.berrySettings.enabled || (ctx.state.captureActive && ctx.capturePlan?.best && (b.family === "capture" || b.key === ctx.capturePlan.best.berry))) && !b.activeKey && (b.quantity > 0 || b.fallbackQuantity > 0));
+      const row = (upgradeCapture && captureRow) || rows.find(b => {
+        const plannedForCapture = ctx.state.captureActive && ctx.capturePlan?.best && (
+          b.family === "capture" || b.key === ctx.capturePlan.best.berry ||
+          (ctx.capturePlan.best.roaming && b.key === "rowap-berry")
+        );
+        return b.enabled && (ctx.berrySettings.enabled || plannedForCapture) && !b.activeKey &&
+          (b.quantity > 0 || b.fallbackQuantity > 0);
+      });
       if (!row) {
         void restoreBerryScreen();
         return;

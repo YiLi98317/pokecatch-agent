@@ -218,5 +218,13 @@
     cacheKey = key;
     return cached = { best, locked, reason };
   }
-  globalThis.PokeCatchPlanner = { plan, currentRun };
+  function planRoaming(targetId, save, now = Date.now()) {
+    const id = Number(targetId), caught = save?.roam?.caught || [];
+    const placement = save?.roam?.at?.[String(targetId)] || save?.roam?.at?.[id];
+    if (!Number.isInteger(id) || !placement || caught.some(value => Number(value) === id)) return null;
+    const chapter = Number(placement.ch), until = Number(placement.until);
+    if (!Number.isInteger(chapter) || !data.chapters[chapter] || !Number.isFinite(until) || until <= now) return null;
+    return { id, chapter, until, remaining: until - now, record: placement };
+  }
+  globalThis.PokeCatchPlanner = { plan, planRoaming, currentRun };
 })();

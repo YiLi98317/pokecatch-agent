@@ -21,8 +21,15 @@
       <div class="target-control">
         <input id="target" value="大针蜂" autocomplete="off" list="pokemonTargets">
         <datalist id="pokemonTargets"></datalist>
+      </div>
+      <div class="capture-modes">
         <label class="switch-row" for="captureToggle">
-          <input id="captureToggle" type="checkbox" role="switch" aria-label="自动捕捉">
+          <span><strong>普通自动捕捉</strong><small>按普通野生遭遇率选择关卡</small></span>
+          <input id="captureToggle" type="checkbox" role="switch" aria-label="普通自动捕捉">
+        </label>
+        <label class="switch-row" for="roamCaptureToggle">
+          <span><strong>传说漫游捕捉</strong><small>追踪存档中的当前漫游位置</small></span>
+          <input id="roamCaptureToggle" type="checkbox" role="switch" aria-label="传说漫游捕捉">
         </label>
       </div>
       <p id="message" class="muted"></p>
@@ -85,6 +92,26 @@
       </div>
       <ul id="events"><li class="muted">暂无事件。</li></ul>
     </section>
+
+    <details class="save-section">
+      <summary>存档备份</summary>
+      <p class="muted">保存到项目 backups 文件夹，不会上传。</p>
+      <button id="exportSave" type="button">导出存档备份</button>
+      <button id="restoreLatestSave" type="button">恢复最新备份到本地存档</button>
+      <p id="saveExportStatus" class="muted" aria-live="polite"></p>
+    </details>
+
+    <details class="diagnostics-section">
+      <summary>扩展诊断</summary>
+      <p class="muted">仅记录扩展错误文字与调用栈，不包含游戏存档内容。</p>
+      <pre id="diagnosticsLog">暂无诊断记录。</pre>
+      <div class="diagnostics-actions">
+        <button id="exportDiagnostics" type="button">保存诊断日志到项目文件夹</button>
+        <button id="resetDiagnosticsFolder" type="button">重新选择项目文件夹</button>
+        <button id="clearDiagnostics" type="button">清除记录</button>
+      </div>
+      <p id="diagnosticsStatus" class="muted" aria-live="polite"></p>
+    </details>
 
   </main>
   <script src="pokemon-names.js"></script>
