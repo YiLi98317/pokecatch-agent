@@ -8,6 +8,21 @@
       if (!button) throw new Error("找不到游戏操作按钮。");
       button.click();
     };
+    async function waitForRoamingPlacement(plan, hasCapturedTarget) {
+      if (plan?.best?.roaming) return plan;
+      // The old location can expire a moment before the game saves the new one.
+      ctx.capturePreparing = false;
+      const deadline = Date.now() + 30000;
+      while (!ctx.stopCapture && Date.now() < deadline) {
+        await ctx.sleep(1000);
+        ctx.refreshState();
+        if (hasCapturedTarget()) break;
+        plan = ctx.capturePlan;
+        if (plan?.best?.roaming) break;
+      }
+      ctx.capturePreparing = true;
+      return plan;
+    }
     async function applyChapter(chapter, { restart = false } = {}) {
       ctx.capturePreparing = true;
       try {
@@ -94,10 +109,35 @@
       if (!ctx.cachedSavedGame) throw new Error("无法读取游戏存档。");
       const targetId = ctx.state.targetId;
       const ownedBefore = new Set(ctx.cachedSavedGame.mons.map(mon => String(mon.uid)));
+      const hasCapturedTarget = () => ctx.cachedSavedGame?.mons.some(mon =>
+        mon?.uid != null && String(mon.id) === targetId && !ownedBefore.has(String(mon.uid)));
+      const finishCapturedTarget = () => {
+        ctx.capturePreparing = false;
+        ctx.state.captureActive = false;
+        ctx.state.phase = "已捕获";
+        if (ctx.state.captureMode !== "roaming") ctx.state.message = `已捕获${ctx.state.target}，自动捕捉已停止。`;
+        ctx.updateBerryAutomation();
+        ctx.publish();
+      };
       ctx.capturePreparing = true;
       ctx.berryNavigationFailed = false;
       ctx.refreshState();
       let plan = ctx.capturePlan;
+      if (ctx.state.captureMode === "roaming" && !plan?.best?.roaming) {
+        plan = await waitForRoamingPlacement(plan, hasCapturedTarget);
+      }
+      if (hasCapturedTarget()) {
+        finishCapturedTarget();
+        return;
+      }
+      if (ctx.stopCapture) {
+        ctx.state.captureActive = false;
+        ctx.state.phase = "空闲";
+        ctx.state.message = "";
+        ctx.updateBerryAutomation();
+        ctx.publish();
+        return;
+      }
       if (!plan?.best) throw new Error(plan?.reason || "无法计算目标关卡。");
       if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("目标当前没有有效的漫游位置。");
       let selected = plan.best.chapter;
@@ -113,14 +153,8 @@
       while (!ctx.stopCapture) {
         await ctx.sleep(1000);
         ctx.refreshState();
-        const captured = ctx.cachedSavedGame?.mons.some(mon =>
-          mon?.uid != null && String(mon.id) === targetId && !ownedBefore.has(String(mon.uid)));
-        if (captured) {
-          ctx.state.captureActive = false;
-          ctx.state.phase = "已捕获";
-          if (ctx.state.captureMode !== "roaming") ctx.state.message = `已捕获${ctx.state.target}，自动捕捉已停止。`;
-          ctx.updateBerryAutomation();
-          ctx.publish();
+        if (hasCapturedTarget()) {
+          finishCapturedTarget();
           return;
         }
         if (ctx.state.captureMode === "roaming") {
@@ -143,6 +177,14 @@
           }
         }
         plan = ctx.capturePlan;
+        if (ctx.state.captureMode === "roaming" && !plan?.best?.roaming) {
+          plan = await waitForRoamingPlacement(plan, hasCapturedTarget);
+          if (hasCapturedTarget()) {
+            finishCapturedTarget();
+            return;
+          }
+          if (ctx.stopCapture) break;
+        }
         if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
         if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("漫游目标已离开当前地区或计时结束，自动追踪已停止。");
         if (plan.best.chapter !== selected && !ctx.rotationBusy) {
