@@ -52,20 +52,30 @@
         const row = control?.closest(".mp-row");
         if (!row) throw new Error("找不到目标关卡操作按钮。");
         row.click();
-        await ctx.sleep(250);
-        const buttons = [...document.querySelectorAll(".mp-det button")]
-          .filter(el => ctx.isVisible(el) && /(重玩本章|重新开始|继续|开始)/.test(el.textContent?.trim() || ""));
-        const action = (label) => buttons.find(el => (el.textContent?.trim() || "").includes(label));
-        const replay = action("重玩本章");
-        const restartButton = action("重新开始");
-        const continueButton = action("继续");
-        const start = restart
-          // Off stage, the game offers replay; in the active stage, it offers
-          // restart and continue. Both begin a fresh roaming search run.
-          ? replay || restartButton
-          : (saved?.chapter === chapter && continueButton) ||
-          action("开始") || replay || restartButton || continueButton;
-        if (!start) throw new Error("找不到目标关卡的开始按钮。");
+        const findStartButton = () => {
+          const buttons = [...document.querySelectorAll(".mp-det button")]
+            .filter(el => ctx.isVisible(el) && !el.disabled);
+          const action = label => buttons.find(el => (el.textContent?.trim() || "").includes(label));
+          const replay = action("重玩本章");
+          const restartButton = action("重新开始");
+          const continueButton = action("继续");
+          const start = restart
+            // Off stage, the game offers replay; in the active stage, it offers
+            // restart and continue. Both begin a fresh roaming search run.
+            ? replay || restartButton
+            : (saved?.chapter === chapter && continueButton) ||
+            action("开始") || replay || restartButton || continueButton;
+          return { start, buttons };
+        };
+        let { start, buttons } = findStartButton();
+        for (let attempt = 0; !start && attempt < 25; attempt++) {
+          await ctx.sleep(100);
+          ({ start, buttons } = findStartButton());
+        }
+        if (!start) {
+          const labels = buttons.map(el => el.textContent?.trim()).filter(Boolean);
+          throw new Error(`找不到目标关卡的开始按钮${labels.length ? `（当前选项：${labels.join(" / ")}）` : "（没有显示可用的关卡操作按钮）"}。`);
+        }
         start.click();
         for (let attempt = 0; attempt < 20; attempt++) {
           await ctx.sleep(250);
