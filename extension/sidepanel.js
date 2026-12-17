@@ -5,30 +5,15 @@ let lastState = null;
 let reconnectPromise = null;
 let lastReconnectAt = 0;
 let connectionError = null;
-let diagnosticEntries = [];
-let diagnosticWrite = Promise.resolve();
+let berryRefreshTimer = null;
+let cycleSignature = null;
+let queueSignature = null;
+let eventsSignature = null;
 
-function diagnosticError(error) {
-  if (error instanceof Error) return { message: error.message, stack: error.stack || "" };
-  if (error && typeof error === "object") return { message: String(error.message || "Unknown error"), stack: String(error.stack || "") };
-  return { message: String(error), stack: "" };
-}
-
-function renderDiagnostics() {
-  const output = $("#diagnosticsLog");
-  if (output) output.textContent = diagnosticEntries.length
-    ? diagnosticEntries.map(entry => `[${entry.at}] ${entry.source}: ${entry.message}${entry.stack ? `\n${entry.stack}` : ""}`).join("\n\n")
-    : "暂无诊断记录。";
-}
-
-function recordDiagnostic(source, error) {
-  const detail = diagnosticError(error);
-  const previous = diagnosticEntries.at(-1);
-  if (previous?.source === source && previous?.message === detail.message && Date.now() - Date.parse(previous.at) < 3000) return;
-  const entry = { at: new Date().toISOString(), source, message: detail.message.slice(0, 1000), stack: detail.stack.slice(0, 4000) };
-  diagnosticEntries = [...diagnosticEntries, entry].slice(-50);
-  renderDiagnostics();
-  diagnosticWrite = diagnosticWrite.then(() => chrome.storage.local.set({ pokeCatchDiagnostics: diagnosticEntries })).catch(() => {});
+function setText(selector, value) {
+  const node = $(selector);
+  const text = String(value ?? "");
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function openDiagnosticsDb() {
@@ -90,21 +75,32 @@ async function backupsDirectoryHandle() {
   } finally { db.close(); }
 }
 
-chrome.storage.local.get({ pokeCatchDiagnostics: [] }, result => {
-  diagnosticEntries = Array.isArray(result.pokeCatchDiagnostics) ? result.pokeCatchDiagnostics.slice(-50) : [];
-  renderDiagnostics();
+function showTraceAuthorizationWarning(required) {
+  $("#traceWarning").hidden = !required;
+}
+function tracePanelAction(event, details = {}) {
+  try {
+    const request = chrome.runtime.sendMessage({ type: "POKECATCH_TRACE", entry: {
+      event, feature: "sidepanel", visibility: document.visibilityState, details,
+    } });
+    if (request?.catch) request.catch(() => {});
+  } catch {}
+}
+chrome.storage.local.get({ pokeCatchTraceNeedsAuthorization: true }, result => showTraceAuthorizationWarning(result.pokeCatchTraceNeedsAuthorization));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.pokeCatchTraceNeedsAuthorization) showTraceAuthorizationWarning(changes.pokeCatchTraceNeedsAuthorization.newValue);
 });
+chrome.runtime.sendMessage({ type: "POKECATCH_TRACE_FLUSH" }).catch(() => {});
 
 $("#resetDiagnosticsFolder").addEventListener("click", async () => {
   try {
     await diagnosticsDirectoryHandle(true);
-    $("#diagnosticsStatus").textContent = "项目文件夹已重新授权。";
-  } catch (error) {
-    $("#diagnosticsStatus").textContent = error instanceof Error ? error.message : String(error);
+    await chrome.runtime.sendMessage({ type: "POKECATCH_TRACE_FLUSH" });
+    await chrome.storage.local.set({ pokeCatchTraceNeedsAuthorization: false });
+  } catch {
+    await chrome.storage.local.set({ pokeCatchTraceNeedsAuthorization: true });
   }
 });
-window.addEventListener("error", event => recordDiagnostic("sidepanel", event.error || event.message));
-window.addEventListener("unhandledrejection", event => recordDiagnostic("sidepanel promise", event.reason));
 
 // Store the species name while displaying its national number in suggestions.
 const targetNames = new Map();
@@ -126,11 +122,12 @@ function normalizeTarget(value) {
   return targetNames.get(trimmed) || (id && pokemonSpeciesNames[id]?.[0]) || trimmed;
 }
 
-for (const help of document.querySelectorAll(".chance-help")) {
+for (const help of document.querySelectorAll(".chance-help, .info-help")) {
   const button = help.querySelector("button");
   button.addEventListener("click", () => {
     const pinned = help.classList.toggle("pinned");
     button.setAttribute("aria-expanded", String(pinned));
+    if (!pinned) button.blur();
   });
   button.addEventListener("keydown", event => {
     if (event.key === "Escape") {
@@ -141,10 +138,34 @@ for (const help of document.querySelectorAll(".chance-help")) {
   });
 }
 
+function syncBerryRefresh() {
+  if (berryRefreshTimer) clearInterval(berryRefreshTimer);
+  berryRefreshTimer = null;
+  if (document.visibilityState === "visible" && $("#berrySettings").open) {
+    berryRefreshTimer = setInterval(() => { void refresh(); }, 60_000);
+  }
+}
+$("#berrySettings").addEventListener("toggle", syncBerryRefresh);
+document.addEventListener("visibilitychange", () => {
+  syncBerryRefresh();
+  if (document.visibilityState === "visible") void refresh();
+});
+
+chrome.tabs.onActivated.addListener(() => { void refresh(); });
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (tabId === activeTabId && (changeInfo.status === "complete" || changeInfo.url)) void refresh();
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (tabId === activeTabId) {
+    activeTabId = null;
+    lastState = null;
+    void refresh();
+  }
+});
+
 chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
   activeTabId = tabs[0]?.id ?? null;
   await refresh();
-  setInterval(refresh, 1000);
 });
 
 $("#target").addEventListener("change", async () => {
@@ -186,12 +207,14 @@ async function saveBerrySettings() {
 }
 
 $("#clearEvents").addEventListener("click", async () => {
+  tracePanelAction("activity.clear_requested");
   await send({ type: "CLEAR_EVENTS" });
   await chrome.storage.local.set({ pokeCatchEvents: [] });
   renderEvents([]);
 });
 
 $("#exportSave").addEventListener("click", async () => {
+  tracePanelAction("save.backup_started");
   const button = $("#exportSave");
   const status = $("#saveExportStatus");
   button.disabled = true;
@@ -206,8 +229,10 @@ $("#exportSave").addEventListener("click", async () => {
     const writable = await file.createWritable();
     await writable.write(JSON.stringify(result.save, null, 2));
     await writable.close();
+    tracePanelAction("save.backup_completed", { filename });
     status.textContent = `存档已保存到 backups/${filename}。`;
   } catch (error) {
+    tracePanelAction("save.backup_failed", { error: String(error?.message || error) });
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
     button.disabled = false;
@@ -215,6 +240,7 @@ $("#exportSave").addEventListener("click", async () => {
 });
 
 $("#restoreLatestSave").addEventListener("click", async () => {
+  tracePanelAction("save.restore_started");
   const button = $("#restoreLatestSave"), status = $("#saveExportStatus");
   button.disabled = true;
   status.textContent = "正在查找最新备份…";
@@ -232,44 +258,21 @@ $("#restoreLatestSave").addEventListener("click", async () => {
       throw new Error("最新备份文件格式无效。");
     }
     if (!window.confirm(`将用 ${names[0]} 替换当前浏览器中的本地游戏存档，并刷新游戏页面。请确认已退出 Google/Discord 账号，以免该账号同步覆盖测试副本。继续吗？`)) {
+      tracePanelAction("save.restore_cancelled", { filename: names[0] });
       status.textContent = "已取消恢复；当前存档未更改。";
       return;
     }
     const result = await send({ type: "RESTORE_GAME_SAVE", save: backup });
     if (!result?.ok) throw new Error(result?.error || connectionError || "恢复存档失败。");
+    tracePanelAction("save.restore_completed", { filename: names[0] });
     status.textContent = `正在从 ${names[0]} 恢复本地存档并刷新游戏…`;
   } catch (error) {
+    tracePanelAction("save.restore_failed", { error: String(error?.message || error) });
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally { button.disabled = false; }
-});
-
-$("#exportDiagnostics").addEventListener("click", async () => {
-  const button = $("#exportDiagnostics"), status = $("#diagnosticsStatus");
-  button.disabled = true;
-  status.textContent = "正在保存诊断日志…";
-  try {
-    const directory = await diagnosticsDirectoryHandle();
-    const file = await directory.getFileHandle("latest.json", { create: true });
-    const writable = await file.createWritable();
-    await writable.write(JSON.stringify(diagnosticEntries, null, 2));
-    await writable.close();
-    status.textContent = "已保存到项目 debug/extension-diagnostics/latest.json。";
-  } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
-  } finally { button.disabled = false; }
-});
-
-$("#clearDiagnostics").addEventListener("click", async () => {
-  diagnosticEntries = [];
-  renderDiagnostics();
-  await chrome.storage.local.remove("pokeCatchDiagnostics");
 });
 
 chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type === "POKECATCH_DIAGNOSTIC") {
-    recordDiagnostic(message.source || "content script", message.error || "Unknown error");
-    return;
-  }
   if (message?.type === "POKECATCH_STATE" && (sender.tab?.id === activeTabId || sender.id === chrome.runtime.id)) {
     render(message.state);
   }
@@ -282,7 +285,6 @@ async function send(message) {
   } catch (error) {
     connected = false;
     connectionError = error instanceof Error ? error.message : String(error);
-    recordDiagnostic(`tabs.sendMessage ${message?.type || "unknown"}`, error);
     renderConnection();
     if (await reconnectContentScript()) {
       try {
@@ -291,7 +293,6 @@ async function send(message) {
         return response;
       } catch (retryError) {
         connectionError = retryError instanceof Error ? retryError.message : String(retryError);
-        recordDiagnostic(`tabs.sendMessage retry ${message?.type || "unknown"}`, retryError);
       }
     }
     return null;
@@ -313,7 +314,6 @@ async function reconnectContentScript() {
       return true;
     } catch (error) {
       connectionError = error instanceof Error ? error.message : String(error);
-      recordDiagnostic("scripting.executeScript reconnect", error);
       return false;
     } finally {
       reconnectPromise = null;
@@ -360,39 +360,39 @@ function render(state) {
   const roaming = state.captureMode === "roaming";
   $("#captureRates").hidden = !state.captureActive || roaming;
   $("#rotationToggle").checked = Boolean(state.autoLevelEnabled);
-  $("#runBadge").textContent = state.phase || "空闲";
+  setText("#runBadge", state.phase || "空闲");
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
-  $("#message").textContent = roaming || state.message === "自动捕捉已关闭。" ? "" : state.message || "";
-  $("#planStatus").textContent = state.planStatus || "";
-  $("#captureBerryStatus").textContent = roaming ? "" : state.captureBerryStatus || "";
+  setText("#message", roaming || state.message === "自动捕捉已关闭。" ? "" : state.message || "");
+  setText("#planStatus", state.planStatus || "");
+  setText("#captureBerryStatus", roaming ? "" : state.captureBerryStatus || "");
   const roamingError = roaming && Boolean(state.errorMessage) && (state.phase === "错误" || state.phase === "error");
-  $("#roamMessage").textContent = roamingError ? state.errorMessage : "";
+  setText("#roamMessage", roamingError ? state.errorMessage : "");
   $("#roamMessage").classList.toggle("error-message", roamingError);
-  $("#roamStatus").textContent = state.roamingStatus || "";
-  $("#roamEncounterCount").textContent = roaming && state.targetId
+  setText("#roamStatus", state.roamingStatus || "");
+  setText("#roamEncounterCount", roaming && state.targetId
     ? `累计漫游遭遇次数：${Number.isFinite(state.roamingEncounterCount) ? state.roamingEncounterCount : "暂无存档记录"}`
-    : "";
-  $("#roamCaptureBerryStatus").textContent = roaming ? state.captureBerryStatus || "" : "";
-  $("#roamBerryStatus").textContent = roaming ? state.roamingBerryStatus || "" : "";
-  $("#captureChance").textContent = state.captureChance || "暂无可用数据";
-  $("#captureHelp").textContent = state.captureDetails || "暂无捕获率数据。";
+    : "");
+  setText("#roamCaptureBerryStatus", roaming ? state.captureBerryStatus || "" : "");
+  setText("#roamBerryStatus", roaming ? state.roamingBerryStatus || "" : "");
+  setText("#captureChance", state.captureChance || "暂无可用数据");
+  setText("#captureHelp", state.captureDetails || "暂无捕获率数据。");
   const run = state.currentEncounter;
   const ratePercent = value => Number.isFinite(value) ? (value * 100).toFixed(2) + "%" : "暂无可用数据";
-  $("#stepChance").textContent = run?.complete
+  setText("#stepChance", run?.complete
     ? ratePercent(run.perStep)
-    : "暂无可用数据";
+    : "暂无可用数据");
   const contributions = (run?.contributions || []).filter(route => route.share > 0).map(route =>
     `${route.name}  ${route.count}/${run.total} × ${ratePercent(route.share)}`);
-  $("#stepHelp").textContent = run?.complete && run.wild
+  setText("#stepHelp", run?.complete && run.wild
     ? [
       `总步骤 ${run.total}，野生步骤 ${run.wild}`,
       "各路线野生步数 ÷ 总步骤 × 目标占比，结果相加。",
       ...contributions,
       `合计 ${ratePercent(run.perStep)}（按当前时间、天气和加成估算）`
     ].join("\n")
-    : run?.reason || "暂时无法计算本轮遭遇率。";
+    : run?.reason || "暂时无法计算本轮遭遇率。");
   renderCycle(state.cycleStrategy || []);
-  $("#rotationStatus").textContent = state.rotationStatus || "已关闭。";
+  setText("#rotationStatus", state.rotationStatus || "已关闭。");
   renderQueue(state.pendingTeamSwaps || []);
   renderBerries(state.berryAutomation);
   renderEvents(state.events || []);
@@ -401,9 +401,12 @@ function render(state) {
 
 function renderCycle(groups) {
   const node = $("#cycle");
+  const signature = JSON.stringify([groups, lastState?.savedLoopKeys]);
+  if (signature === cycleSignature) return;
+  cycleSignature = signature;
   node.replaceChildren();
   if (!groups.length) {
-    node.textContent = lastState?.savedLoopKeys === null ? "无法读取游戏存档" : "未选择循环关卡";
+    setText("#cycle", lastState?.savedLoopKeys === null ? "无法读取游戏存档" : "未选择循环关卡");
     return;
   }
   for (const group of groups) {
@@ -424,6 +427,9 @@ function renderCycle(groups) {
 
 function renderQueue(swaps) {
   const node = $("#queue");
+  const signature = JSON.stringify(swaps);
+  if (signature === queueSignature) return;
+  queueSignature = signature;
   node.replaceChildren();
   for (const swap of swaps) {
     const item = document.createElement("div");
@@ -449,7 +455,7 @@ function renderQueue(swaps) {
 function renderBerries(automation) {
   if (!automation) return;
   $("#berryToggle").checked = Boolean(automation.enabled);
-  $("#berryStatus").textContent = automation.status;
+  setText("#berryStatus", automation.status);
   const container = $("#berryRows");
   if (!container.children.length) {
     for (const row of automation.rows.filter((entry) => entry.family !== "rare")) {
@@ -519,21 +525,25 @@ function renderBerries(automation) {
     if (!item) continue;
     const toggle = item.querySelector("input");
     if (toggle) toggle.checked = row.enabled;
-    item.children[1].textContent = row.label + " · " + row.effect;
-    item.children[2].textContent = describe(row);
+    setText(`#berryRows [data-key="${CSS.escape(row.key)}"] small:nth-of-type(1)`, row.label + " · " + row.effect);
+    setText(`#berryRows [data-key="${CSS.escape(row.key)}"] small:nth-of-type(2)`, describe(row));
   }
   const rarity = automation.rows.filter((entry) => entry.family === "rare");
   const selected = rarity.find((row) => row.enabled);
   $("#rarityEnabled").checked = Boolean(selected);
   if (selected) $("#rarityChoice").value = selected.key;
   const chosen = rarity.find((row) => row.key === $("#rarityChoice").value);
-  if (chosen) $("#rarityItem small").textContent = chosen.effect + " · " + describe(chosen);
+  if (chosen) setText("#rarityItem small", chosen.effect + " · " + describe(chosen));
 }
 
 function renderEvents(events) {
   const node = $("#events");
+  const visibleEvents = [...events].filter(isRecentActivityEvent).reverse().slice(0, 30);
+  const signature = JSON.stringify(visibleEvents);
+  if (signature === eventsSignature) return;
+  eventsSignature = signature;
   node.replaceChildren();
-  for (const event of [...events].filter(isRecentActivityEvent).reverse().slice(0, 30)) {
+  for (const event of visibleEvents) {
     const item = document.createElement("li");
     const time = event.at ? `${new Date(event.at).toLocaleTimeString()} · ` : "";
     const outcome = ({ encounter: "遭遇中", capture: "已捕获", failed: "未捕获", unknown: "未捕获" })[event.action];
@@ -564,6 +574,6 @@ function isRecentActivityEvent(event) {
 }
 
 function renderConnection() {
-  $("#connection").textContent = connected ? "已连接到当前游戏页面。" :
-    connectionError ? `连接失败：${connectionError}` : "请打开 pokecatch-online.app 以连接。";
+  setText("#connection", connected ? "已连接到当前游戏页面。" :
+    connectionError ? `连接失败：${connectionError}` : "请打开 pokecatch-online.app 以连接。");
 }

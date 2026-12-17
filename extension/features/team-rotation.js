@@ -92,16 +92,19 @@
     if (!ctx.state.autoLevelEnabled || ctx.rotationBusy || ctx.capturePreparing || ctx.berryNavigating || ctx.berryPreviousScreen || ctx.berryOpenedPanel || (ctx.berrySettings.enabled && ctx.berryPending && Date.now() - ctx.berryLastAttempt < 30000) || ctx.rotationBlocked || !cap) return;
     ctx.rotationBusy = true;
     const previousScreen = ctx.currentScreen();
+    ctx.traceFeature?.("team_rotation.started", { cap, cappedCount: cappedUids.size, previousScreen });
     try {
       ctx.state.rotationStatus = `正在检查是否有队员达到 Lv.${cap}…`;
       ctx.publish();
       const teamButton = document.querySelector('button[data-screen="team"]');
       if (!teamButton || !ctx.isVisible(teamButton)) {
+        ctx.traceFeature?.("team_rotation.game_screen_unavailable");
         ctx.state.rotationStatus = "请先进入游戏存档。";
         ctx.publish();
         return;
       }
       if (!previousScreen) {
+        ctx.traceFeature?.("team_rotation.current_screen_unknown");
         ctx.state.rotationStatus = "未能识别当前页面，已跳过队伍检查以避免切换页面。";
         ctx.publish();
         return;
@@ -157,8 +160,10 @@
         if (!target || !candidate) break;
         const incoming = candidate.mon;
         attempted.add(target.index + ":" + incoming.uid);
+        ctx.traceFeature?.("team_rotation.swap_attempt", { slot: target.index, outgoing: target.name, incoming: candidate.element.getAttribute("title") || null, level: incoming.level });
         const succeeded = await dragPokemon(candidate.element, slots[target.index], incoming.uid, target.index);
         if (!succeeded) {
+          ctx.traceFeature?.("team_rotation.swap_failed", { slot: target.index, incomingId: incoming.id });
           failed = true;
           continue;
         }
@@ -172,6 +177,7 @@
           at: new Date().toISOString(),
         });
         ctx.safeStorageSet({ pendingTeamSwaps: ctx.state.pendingTeamSwaps });
+        ctx.traceFeature?.("team_rotation.swap_planned", { slot: target.index, incomingId: incoming.id, pendingCount: ctx.state.pendingTeamSwaps.length });
         ctx.state.rotationStatus = rotationStatusText();
         ctx.publish();
       }
@@ -179,11 +185,13 @@
         ctx.state.rotationStatus = failed ? "部分宝可梦未能加入队伍，将在下一步重新检查。" : rotationStatusText();
       }
     } catch (error) {
+      ctx.traceFeature?.("team_rotation.failed", { error: String(error?.message || error) });
       ctx.rotationBlocked = true;
       ctx.state.rotationStatus = `轮换已暂停：${error instanceof Error ? error.message : String(error)}`;
     } finally {
       await ctx.restoreScreen(previousScreen);
       ctx.rotationBusy = false;
+      ctx.traceFeature?.("team_rotation.finished", { pendingCount: ctx.state.pendingTeamSwaps.length });
       ctx.updateBerryAutomation();
       ctx.publish();
       if (ctx.state.autoLevelEnabled) checkRotationAtStep(ctx.readSavedGameState());

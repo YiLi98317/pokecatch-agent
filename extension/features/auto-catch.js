@@ -2,6 +2,25 @@
 (() => {
   const features = globalThis.PokeCatchFeatures ||= {};
   features.autoCatch = ctx => {
+    const trace = (event, details = {}) => {
+      // Keep tracing scoped to an active auto-catch action. In particular, do
+      // not collect page state while the extension is idle or after it stops.
+      if (!ctx.state.captureActive) return;
+      const saved = ctx.cachedSavedGame;
+      const entry = { event, mode: ctx.state.captureMode, targetId: ctx.state.targetId,
+        screen: ctx.currentScreen(), visibility: document.visibilityState,
+        captureActive: ctx.state.captureActive, stopRequested: ctx.stopCapture,
+        chapter: saved?.chapter ?? null, node: saved?.node ?? null,
+        nodeCount: saved?.nodeCount ?? null, runs: saved?.runs ?? null,
+        paused: saved?.paused ?? null, roamBattle: saved?.roamBattle ?? null,
+        loops: ctx.savedLoopKeys, details,
+        dialogs: [...document.querySelectorAll(".mp-det")].slice(0, 10).map(panel => ({
+          visible: ctx.isVisible(panel), buttons: [...panel.querySelectorAll("button")].map(button => ({
+            text: (button.textContent || "").trim().slice(0, 120), visible: ctx.isVisible(button), disabled: button.disabled
+          }))
+        })) };
+      try { const request = chrome.runtime.sendMessage({ type: "POKECATCH_TRACE", entry }); if (request?.catch) request.catch(() => {}); } catch {}
+    };
     const clickButton = pattern => {
       const button = [...document.querySelectorAll("button")]
         .find(el => pattern.test(el.textContent?.trim() || "") && ctx.isVisible(el));
@@ -25,9 +44,11 @@
     }
     async function applyChapter(chapter, { restart = false } = {}) {
       ctx.capturePreparing = true;
+      trace("chapter.begin", { requestedChapter: chapter, restart });
       try {
         clickButton(/^进度$/);
         await ctx.sleep(400);
+        trace("chapter.progress_opened", { requestedChapter: chapter, restart });
         const key = String(chapter);
         const loops = ctx.savedLoopKeys;
         if (!Array.isArray(loops)) throw new Error("无法读取游戏循环设置。");
@@ -57,6 +78,7 @@
         }
         if (!ctx.savedLoopKeys?.includes(key)) await clickLoop(key);
         const confirmed = ctx.savedLoopKeys;
+        trace("chapter.loops_checked", { requestedChapter: chapter, restart });
         if (!confirmed || confirmed.length !== 1 || confirmed[0] !== key) {
           throw new Error("游戏存档尚未确认目标循环设置。");
         }
@@ -67,6 +89,7 @@
         const row = control?.closest(".mp-row");
         if (!row) throw new Error("找不到目标关卡操作按钮。");
         row.click();
+        trace("chapter.row_clicked", { requestedChapter: chapter, restart, rowVisible: ctx.isVisible(row) });
         const findStartButton = () => {
           const buttons = [...document.querySelectorAll(".mp-det button")]
             .filter(el => ctx.isVisible(el) && !el.disabled);
@@ -89,22 +112,31 @@
         }
         if (!start) {
           const labels = buttons.map(el => el.textContent?.trim()).filter(Boolean);
+          trace("chapter.action_missing", { requestedChapter: chapter, restart, labels });
           throw new Error(`找不到目标关卡的开始按钮${labels.length ? `（当前选项：${labels.join(" / ")}）` : "（没有显示可用的关卡操作按钮）"}。`);
         }
+        trace("chapter.action_clicked", { requestedChapter: chapter, restart, action: start.textContent?.trim() });
         start.click();
         for (let attempt = 0; attempt < 20; attempt++) {
           await ctx.sleep(250);
           const updated = ctx.cachedSavedGame;
           const restarted = !restart || updated?.runs !== previousRuns ||
             (Number.isInteger(previousNode) && Number.isInteger(updated?.node) && updated.node < previousNode);
-          if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0 && restarted) return;
+          if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0 && restarted) {
+            trace("chapter.confirmed", { requestedChapter: chapter, restart });
+            return;
+          }
         }
         throw new Error("已点击开始，但游戏存档尚未确认目标关卡运行。");
+      } catch (error) {
+        trace("chapter.failed", { requestedChapter: chapter, restart, error: String(error?.message || error) });
+        throw error;
       } finally {
         ctx.capturePreparing = false;
       }
     }
     async function runCaptureLoop() {
+      trace("capture.started");
       if (!ctx.state.targetId) throw new Error("请选择图鉴中的目标宝可梦。");
       if (!ctx.cachedSavedGame) throw new Error("无法读取游戏存档。");
       const targetId = ctx.state.targetId;
@@ -154,12 +186,14 @@
         await ctx.sleep(1000);
         ctx.refreshState();
         if (hasCapturedTarget()) {
+          trace("capture.caught");
           finishCapturedTarget();
           return;
         }
         if (ctx.state.captureMode === "roaming") {
           const inTargetBattle = Number(ctx.cachedSavedGame?.roamBattle) === Number(targetId);
           if (inTargetBattle) {
+            if (!roamingBattleSeen) trace("roaming.battle_started");
             roamingBattleSeen = true;
             roamingBattleMissingPasses = 0;
           } else if (roamingBattleSeen) {
@@ -167,6 +201,7 @@
             // Wait for two save observations after the battle disappears. This
             // avoids restarting on a transient save between battle states.
             if (roamingBattleMissingPasses >= 2 && !ctx.rotationBusy) {
+              trace("roaming.battle_ended");
               roamingBattleSeen = false;
               roamingBattleMissingPasses = 0;
               await applyChapter(selected, { restart: true });
@@ -188,6 +223,7 @@
         if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
         if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("漫游目标已离开当前地区或计时结束，自动追踪已停止。");
         if (plan.best.chapter !== selected && !ctx.rotationBusy) {
+          trace("capture.chapter_changed", { previousChapter: selected, requestedChapter: plan.best.chapter });
           selected = plan.best.chapter;
           await applyChapter(selected);
           if (ctx.state.captureMode !== "roaming") ctx.state.message = `已根据当前条件更新${ctx.state.target}的捕捉关卡。`;
@@ -202,6 +238,7 @@
       ctx.publish();
     }
     function fail(error) {
+      trace("capture.failed", { error: String(error?.message || error) });
       ctx.capturePreparing = false;
       ctx.stopCapture = true;
       ctx.state.captureActive = false;

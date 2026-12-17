@@ -16,7 +16,7 @@
   </header>
 
   <main>
-    <section>
+    <section class="target-section">
       <label for="target">目标宝可梦</label>
       <div class="target-control">
         <input id="target" value="大针蜂" autocomplete="off" list="pokemonTargets">
@@ -28,9 +28,9 @@
       <div class="mode-heading">
         <div class="mode-title-row">
           <h2>普通自动捕捉</h2>
-          <span class="info-help" tabindex="0" aria-label="普通自动捕捉说明">
-            <span class="info-icon" aria-hidden="true">i</span>
-            <span class="help-text" role="tooltip">按普通野生遭遇率选择关卡。</span>
+          <span class="info-help">
+            <button class="info-trigger" type="button" aria-label="普通自动捕捉说明" aria-expanded="false" aria-controls="captureInfoHelp" aria-describedby="captureInfoHelp">i</button>
+            <span id="captureInfoHelp" class="help-text" role="tooltip">按普通野生遭遇率选择关卡。</span>
           </span>
         </div>
         <input id="captureToggle" type="checkbox" role="switch" aria-label="普通自动捕捉">
@@ -52,9 +52,9 @@
       <div class="mode-heading">
         <div class="mode-title-row">
           <h2>传说漫游捕捉</h2>
-          <span class="info-help" tabindex="0" aria-label="传说漫游捕捉说明">
-            <span class="info-icon" aria-hidden="true">i</span>
-            <span class="help-text" role="tooltip">追踪当前漫游位置；遭遇结束后自动重启本轮。</span>
+          <span class="info-help">
+            <button class="info-trigger" type="button" aria-label="传说漫游捕捉说明" aria-expanded="false" aria-controls="roamInfoHelp" aria-describedby="roamInfoHelp">i</button>
+            <span id="roamInfoHelp" class="help-text" role="tooltip">追踪当前漫游位置；遭遇结束后自动重启本轮。</span>
           </span>
         </div>
         <input id="roamCaptureToggle" type="checkbox" role="switch" aria-label="传说漫游捕捉">
@@ -78,9 +78,9 @@
       <div class="rotation-control">
         <div class="rotation-label">
           <label for="rotationToggle"><strong>自动练级轮换</strong></label>
-          <span class="info-help" tabindex="0" aria-label="自动练级轮换说明">
-            <span class="info-icon" aria-hidden="true">i</span>
-            <span class="help-text" role="tooltip">队员达到等级上限后，换入电脑中等级最高的未满级宝可梦。替换将在下一个宝可梦中心生效。</span>
+          <span class="info-help">
+            <button class="info-trigger" type="button" aria-label="自动练级轮换说明" aria-expanded="false" aria-controls="rotationInfoHelp" aria-describedby="rotationInfoHelp">i</button>
+            <span id="rotationInfoHelp" class="help-text" role="tooltip">队员达到等级上限后，换入电脑中等级最高的未满级宝可梦。替换将在下一个宝可梦中心生效。</span>
           </span>
         </div>
         <input id="rotationToggle" type="checkbox" role="switch">
@@ -91,15 +91,15 @@
         <div class="berry-toggle-row">
           <div class="rotation-label">
             <strong>自动吃树果</strong>
-            <span class="info-help" tabindex="0" aria-label="自动吃树果说明">
-              <span class="info-icon" aria-hidden="true">i</span>
-              <span class="help-text" role="tooltip">经验和金钱加成到期后自动续用。其他加成可单独启用。通过冒险页面的消耗品按钮使用树果。</span>
+            <span class="info-help">
+              <button class="info-trigger" type="button" aria-label="自动吃树果说明" aria-expanded="false" aria-controls="berryInfoHelp" aria-describedby="berryInfoHelp">i</button>
+              <span id="berryInfoHelp" class="help-text" role="tooltip">经验和金钱加成到期后自动续用。其他加成可单独启用。通过冒险页面的消耗品按钮使用树果。</span>
             </span>
           </div>
           <input id="berryToggle" type="checkbox" role="switch" aria-label="自动吃树果">
         </div>
         <p id="berryStatus" class="muted">已关闭。</p>
-        <details class="berry-details">
+        <details id="berrySettings" class="berry-details">
           <summary>树果加成设置</summary>
           <div id="berryRows" class="berry-rows"></div>
         </details>
@@ -124,14 +124,8 @@
 
     <details class="diagnostics-section">
       <summary>扩展诊断</summary>
-      <p class="muted">仅记录扩展错误文字与调用栈，不包含游戏存档内容。</p>
-      <pre id="diagnosticsLog">暂无诊断记录。</pre>
-      <div class="diagnostics-actions">
-        <button id="exportDiagnostics" type="button">保存诊断日志到项目文件夹</button>
-        <button id="resetDiagnosticsFolder" type="button">重新选择项目文件夹</button>
-        <button id="clearDiagnostics" type="button">清除记录</button>
-      </div>
-      <p id="diagnosticsStatus" class="muted" aria-live="polite"></p>
+      <p id="traceWarning" class="error-message" role="alert" hidden>需要重新授权诊断文件夹。</p>
+      <button id="resetDiagnosticsFolder" type="button">选择项目文件夹</button>
     </details>
 
   </main>

@@ -6,14 +6,6 @@
   if (runtimeId && window.__pokeCatchHelperLoaded === runtimeId) return;
   window.__pokeCatchHelperLoaded = runtimeId || true;
 
-  function reportRuntimeError(source, error) {
-    const message = error instanceof Error ? error.message : String(error || "Unknown error");
-    const stack = error instanceof Error ? error.stack || "" : "";
-    try { chrome.runtime.sendMessage({ type: "POKECATCH_DIAGNOSTIC", source, error: { message: message.slice(0, 1000), stack: stack.slice(0, 4000) } }); } catch {}
-  }
-  window.addEventListener("error", event => reportRuntimeError("content script", event.error || event.message));
-  window.addEventListener("unhandledrejection", event => reportRuntimeError("content script promise", event.reason));
-
   // Buff families and item keys from the game's BUFF_BERRIES configuration.
   const berryFamilies = [
     { family: "xp", name: "经验加成", key: "pinap-berry", label: "凰梨果", effect: "EXP ×1.25", required: true },
@@ -56,6 +48,24 @@
   let capturePlan = null;
   let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
 
+  function traceFeature(event, details = {}, force = false) {
+    const active = state.captureActive || state.autoLevelEnabled || berrySettings.enabled || rotationBusy || berryNavigating || berryPending || berryPreviousScreen || berryOpenedPanel;
+    if (!active && !force) return;
+    const entry = {
+      event, feature: "extension", screen: currentScreen(), visibility: document.visibilityState,
+      captureActive: state.captureActive, captureMode: state.captureMode,
+      autoLevelEnabled: state.autoLevelEnabled, berryAutomationEnabled: berrySettings.enabled,
+      rotationBusy, berryNavigating,
+      chapter: cachedSavedGame?.chapter ?? null, node: cachedSavedGame?.node ?? null,
+      nodeCount: cachedSavedGame?.nodeCount ?? null, runs: cachedSavedGame?.runs ?? null,
+      paused: cachedSavedGame?.paused ?? null, details,
+    };
+    try {
+      const request = chrome.runtime.sendMessage({ type: "POKECATCH_TRACE", entry });
+      if (request?.catch) request.catch(() => {});
+    } catch {}
+  }
+
   // Accessors keep mutable shared state live across feature modules.
   const featureContext = {
     get berryFamilies() { return berryFamilies; },
@@ -71,6 +81,7 @@
     get capturePlan() { return capturePlan; },
     get savedLoopKeys() { return cachedSavedLoops; },
     get targetSpeciesId() { return targetSpeciesId; },
+    get traceFeature() { return traceFeature; },
     get capturePreparing() { return capturePreparing; }, set capturePreparing(value) { capturePreparing = value; },
     get currentScreen() { return currentScreen; },
     get isVisible() { return isVisible; },
@@ -95,7 +106,10 @@
 
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("button[data-screen]") : null;
-    if (button?.dataset.screen) lastKnownScreen = button.dataset.screen;
+    if (button?.dataset.screen) {
+      lastKnownScreen = button.dataset.screen;
+      traceFeature("game.screen_selected", { screen: button.dataset.screen });
+    }
   }, true);
 
   document.addEventListener("pokecatch-helper-save-written", () => {
@@ -138,13 +152,18 @@
       sendResponse(snapshot());
       return false;
     }
+    if (["EXPORT_GAME_SAVE", "RESTORE_GAME_SAVE", "CLEAR_EVENTS", "SET_TARGET", "SET_BERRIES", "SET_AUTO_LEVEL", "SET_CAPTURE", "SET_ROAM_CAPTURE"].includes(message?.type)) {
+      traceFeature("extension.command", { type: message.type, enabled: typeof message.enabled === "boolean" ? message.enabled : undefined }, true);
+    }
     if (message?.type === "EXPORT_GAME_SAVE") {
       try {
         const raw = localStorage.getItem("gachamon-save-v1");
         const save = raw ? JSON.parse(raw) : null;
         if (!save || typeof save !== "object" || Array.isArray(save)) throw new Error("当前页面没有可导出的游戏存档。");
         sendResponse({ ok: true, save, exportedAt: new Date().toISOString() });
+        traceFeature("save.export_ready", {}, true);
       } catch (error) {
+        traceFeature("save.export_failed", { error: String(error?.message || error) }, true);
         sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
       }
       return false;
@@ -157,9 +176,11 @@
         }
         if (state.captureActive || rotationBusy || berryNavigating) throw new Error("请先停止自动化，再恢复本地存档。");
         localStorage.setItem("gachamon-save-v1", JSON.stringify(save));
+        traceFeature("save.restore_written", {}, true);
         sendResponse({ ok: true });
         setTimeout(() => location.reload(), 50);
       } catch (error) {
+        traceFeature("save.restore_failed", { error: String(error?.message || error) }, true);
         sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
       }
       return false;
@@ -184,6 +205,7 @@
       berryNavigationFailed = false;
       if (berryPending && Date.now() - berryLastAttempt >= 30000) berryPending = null;
       berrySettings = { enabled: Boolean(message.enabled), optional: [...new Set((Array.isArray(message.optional) ? message.optional : []).filter((key) => allowed.has(key)))] };
+      traceFeature("berries.settings_applied", { enabled: berrySettings.enabled, optional: berrySettings.optional });
       const rareKeys = new Set(berryFamilies.filter((b) => b.family === "rare").map((b) => b.key));
       let rareSelected = false;
       berrySettings.optional = berrySettings.optional.filter((key) => {
@@ -200,6 +222,7 @@
     }
     if (message?.type === "SET_AUTO_LEVEL") {
       state.autoLevelEnabled = Boolean(message.enabled);
+      traceFeature("team_rotation.toggled", { enabled: state.autoLevelEnabled });
       if (state.autoLevelEnabled) rotationBlocked = false;
       lastRotationStepKey = "";
       state.rotationStatus = rotationStatusText();

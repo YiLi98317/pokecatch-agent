@@ -45,6 +45,7 @@
 - 树果数量和加成到期时间从游戏存档的 `items` 和 `buffs` 读取。助手根据加成到期时间安排下一次检查，并在游戏存档或页面变化时重新检查，通过冒险页面的“消耗品”按钮使用树果。需要切换页面时，操作结束后返回之前的页面。消耗品折叠时会临时展开并在操作后恢复。助手不会主动叠加时间，也不会替换尚未到期的同类加成。捕获加成优先使用金色蔓莓果，缺货时使用普通蔓莓果。
 - 使用后会等待存档确认。若未确认，请检查游戏页面并关闭后重新开启自动吃树果。游戏界面变化可能影响按钮识别。
 - `save-bridge.js` 在页面的 MAIN 环境中监听游戏对 `gachamon-save-v1` 的写入，并通知扩展重新读取存档。备份恢复会直接修改该存储项。更新扩展后，请重新加载游戏页面以安装监听脚本。
+- Extension feature traces automatically append to `debug/extension-diagnostics/capture-trace.ndjson` while capture, berry automation, team rotation, save backup/restore, or other extension actions are being used; idle extension time is not traced. Logging continues when the side panel is closed and has no entry cap. On first use or after permission expires, select `debug/extension-diagnostics` in Extension Diagnostics; entries are buffered in extension storage until permission is granted. Traces include feature actions and relevant run state, not the full game save.
 
 修改文件后，在 `chrome://extensions` 重新加载扩展，并刷新游戏标签页。
 

@@ -1,0 +1,35 @@
+---
+description: Keep the PokeCatch extension side panel coherent, accessible, and lightweight
+globs: extension/sidepanel.*
+alwaysApply: false
+---
+
+# Side Panel UI Quality
+
+Apply this rule whenever changing the extension side panel. Preserve existing game behavior and inspect the relevant markup, styles, state rendering, and working-tree changes before editing.
+
+## Visual consistency
+
+- Follow one clear hierarchy: app title, section title, control label, body/status, then metadata. Use a small shared type scale and spacing scale; do not choose one-off values for each new section.
+- Reuse existing colors, surface treatments, control dimensions, focus styles, and tooltip patterns. If a needed token is missing, add it centrally and use it consistently.
+- Make the primary capture task easiest to find. Group status and settings with the feature they describe; keep secondary tools visually quiet or collapsed.
+- Prefer simple alignment, spacing, and restrained separators over adding more nested cards, gradients, decoration, or animation.
+- Keep CSS readable and consolidate repeated component rules. Remove obsolete selectors when changing the markup they target.
+
+## Usability and accessibility
+
+- Use semantic controls with accessible names, keyboard operation, visible focus, and clear disabled, active, error, and empty states.
+- Keep help text available to keyboard and assistive-technology users; do not rely on hover alone.
+- Check long Chinese labels, dynamic values, and narrow side-panel widths for wrapping, overflow, and clipped tooltips.
+- Respect reduced-motion preferences. Use color alongside text or shape to communicate state.
+
+## Runtime cost
+
+- Prefer existing change events and messages over frequent polling. If a fallback timer is necessary, justify its interval and avoid work while the panel is hidden.
+- Avoid rebuilding unchanged lists or replacing large DOM sections on every state update. Update only values and regions whose displayed data changed.
+- Do not add UI frameworks, large dependencies, remote fonts, images, or continuous effects for cosmetic improvements without a concrete user benefit.
+
+## Before finishing
+
+- Review the changed UI in its relevant active, idle, empty, error, and disabled states, including a narrow panel width.
+- Summarize the visual and runtime changes and state what was actually verified. Do not claim rendered verification without inspecting the rendered panel.

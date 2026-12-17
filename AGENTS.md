@@ -40,3 +40,15 @@ The save files are real player data. Never commit, publish, upload, overwrite, r
 - Existing `docs/` and `debug/extension-diagnostics/*.json` paths are ignored by `.gitignore`; do not force-add or unignore them without a clear request.
 - Development commands are in `README.md` and `package.json`. Do not run tests unless the user asks for testing or verification.
 - When adding or substantially changing a side-panel section, place an info icon immediately after its title and put the section's explanatory/help text in its tooltip. Reuse the existing `.info-help`, `.info-icon`, and `.help-text` pattern in `sidepanel.html`/`sidepanel.css` rather than adding a separate description paragraph.
+
+## Side-panel UI quality standard
+
+These standards apply to Codex and other agents working on `extension/sidepanel.*`; they do not depend on Cursor loading `.cursor/rules/ui-quality.mdc`.
+
+- Preserve existing game behavior. Before editing, inspect the relevant markup, styles, state rendering, and working-tree changes.
+- Keep a clear type and spacing scale, consistent colors and control styles, and a hierarchy that makes capture controls easiest to find. Reuse existing tokens and patterns; avoid one-off styling and decorative nesting.
+- Keep CSS readable, consolidate repeated component styles, and remove selectors made obsolete by markup changes.
+- Use semantic, keyboard-accessible controls with accessible names, visible focus, and clear active, disabled, empty, and error states. Help must work without hover. Check long Chinese labels and narrow side-panel widths for overflow.
+- Respect reduced motion and do not use color as the only state signal.
+- Prefer state-change messages to frequent polling. Avoid work while hidden and avoid rebuilding unchanged DOM regions. Do not add frameworks, large dependencies, remote fonts, imagery, or continuous effects without a concrete user benefit.
+- For UI changes, inspect active, idle, empty, error, and disabled states at a narrow width when rendered verification is available. Report what was actually verified; do not claim a rendered check without seeing the rendered UI.

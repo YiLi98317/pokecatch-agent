@@ -9,3 +9,4 @@ releases/
 
 /docs/
 /debug/extension-diagnostics/*.json
+/debug/extension-diagnostics/*.ndjson

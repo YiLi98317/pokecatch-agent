@@ -71,6 +71,7 @@
         const quantity = Number(saved.items[ctx.berryPending.key]) || 0;
         const buff = saved.buffs[ctx.berryPending.family];
         if (quantity < ctx.berryPending.quantity || (buff?.key === ctx.berryPending.key && Number(buff.until) > now)) {
+          ctx.traceFeature?.("berries.use_confirmed", { key: ctx.berryPending.key, family: ctx.berryPending.family });
           ctx.berryPending = null;
         } else {
           const confirmationDeadline = ctx.berryLastAttempt + 30000;
@@ -78,7 +79,10 @@
             ? "使用未确认，请关闭并重新开启自动吃树果以重试。"
             : "正在使用树果，等待游戏存档确认。";
           if (now < confirmationDeadline) scheduleBerryWake(Math.min(confirmationDeadline, ...expirations));
-          else void restoreBerryScreen();
+          else {
+            ctx.traceFeature?.("berries.use_unconfirmed", { key: ctx.berryPending.key, family: ctx.berryPending.family });
+            void restoreBerryScreen();
+          }
           return;
         }
       }
@@ -118,6 +122,7 @@
       }
       ctx.berryLastAttempt = now;
       ctx.berryPending = { key, family: row.family, quantity: Number(saved.items[key]) || 0 };
+      ctx.traceFeature?.("berries.use_attempt", { key, family: row.family, quantity: ctx.berryPending.quantity });
       ctx.state.berryAutomation.status = "正在使用树果，等待游戏存档确认。";
       scheduleBerryWake(Math.min(ctx.berryLastAttempt + 30000, ...expirations));
       button.click();
@@ -129,11 +134,13 @@
       if (!button || !ctx.isVisible(button) || ctx.berryNavigating) return;
       ctx.berryNavigating = true;
       ctx.berryPreviousScreen = previous;
+      ctx.traceFeature?.("berries.open_inventory", { previousScreen: previous });
       try {
         button.click();
         if (!await waitForGameElement(".bag-box", 3000)) ctx.berryNavigationFailed = true;
       } finally {
         ctx.berryNavigating = false;
+        if (ctx.berryNavigationFailed) ctx.traceFeature?.("berries.inventory_navigation_failed", { previousScreen: previous });
         if (ctx.berryNavigationFailed) await restoreBerryScreen();
         updateBerryAutomation();
         ctx.publish();
@@ -154,6 +161,7 @@
       const previous = ctx.berryPreviousScreen;
       ctx.berryPreviousScreen = null;
       ctx.berryNavigating = true;
+      ctx.traceFeature?.("berries.restore_screen", { previousScreen: previous });
       try {
         if (ctx.currentScreen() === "adventure") {
           if (ctx.berryOpenedPanel) {
