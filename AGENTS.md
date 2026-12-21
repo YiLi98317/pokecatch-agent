@@ -35,6 +35,7 @@ The save files are real player data. Never commit, publish, upload, overwrite, r
 
 ## Working notes
 
+- Do not use computer or browser UI automation, including Computer Use, to view or control apps or browser pages unless the user explicitly asks for it or you ask and receive permission first. Use CLI and service APIs for routine repository work when available.
 - The current extension operates on the live game's local save. Read-only inspection is preferred. Never write to `gachamon-save-v1` directly or restore a backup unless the user explicitly asks.
 - Check `git status` before editing. Preserve the user's existing changes and do not stage ignored save, runtime, diagnostic, release, or build artifacts.
 - Existing `docs/` and `debug/extension-diagnostics/*.json` paths are ignored by `.gitignore`; do not force-add or unignore them without a clear request.
