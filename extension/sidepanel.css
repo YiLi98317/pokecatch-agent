@@ -157,6 +157,22 @@ dd { min-width: 0; margin: 0; color: var(--text); font-weight: 600; overflow-wra
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: 10px; }
 .section-heading h2 { margin: 0; }
 .section-heading button { min-height: 30px; margin: 0; padding: 4px 9px; font-size: 12px; }
+.quest-heading { align-items: flex-start; flex-wrap: wrap; }
+.quest-heading #questUpdated { flex-basis: 100%; margin-top: -5px; }
+.quest-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.quest-item { min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--field); }
+.quest-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.quest-item-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.quest-item small { display: block; margin-top: 4px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.quest-status { flex: none; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+.status-ready { border-color: #8b6734; color: #f3cb86; }
+.status-running { border-color: #426e91; color: #a9d5f5; }
+.status-done { border-color: #477456; color: var(--success); }
+.status-needs-selection { border-color: #8b6734; color: #f3cb86; }
+.status-unknown { border-style: dashed; color: var(--text-subtle); }
+.quest-action { min-height: 32px; margin: 8px 0 0; font-size: 12px; }
+.quest-item .quest-action-feedback:empty { display: none; }
+.quest-action-feedback { color: var(--text-muted); }
 ul#events { max-height: 240px; margin: 0; padding: 0; overflow: auto; list-style: none; }
 #events li { padding: 7px 0; border-bottom: 1px solid var(--border); color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 #events li:last-child { border-bottom: 0; }

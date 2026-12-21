@@ -1,5 +1,36 @@
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
+// Installed web-app windows do not show Chrome side panels. Open the same
+// controls in a popup window, bound to the game tab that requested them.
+const controlWindows = new Map();
+chrome.windows.onRemoved.addListener(windowId => {
+  for (const [tabId, id] of controlWindows) {
+    if (id === windowId) controlWindows.delete(tabId);
+  }
+});
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== "OPEN_GAME_CONTROLS") return;
+  const tabId = sender.tab?.id;
+  if (!tabId || !(sender.url || sender.tab.url || "").startsWith("https://pokecatch-online.app/")) {
+    sendResponse({ ok: false, error: "只能从 Poke'Catch 游戏页面打开助手。" });
+    return;
+  }
+  (async () => {
+    const existingId = controlWindows.get(tabId);
+    if (existingId) {
+      try {
+        await chrome.windows.update(existingId, { focused: true });
+        return { ok: true };
+      } catch { controlWindows.delete(tabId); }
+    }
+    const url = chrome.runtime.getURL(`sidepanel.html?gameTabId=${tabId}`);
+    const window = await chrome.windows.create({ url, type: "popup", width: 440, height: 760 });
+    if (window?.id) controlWindows.set(tabId, window.id);
+    return { ok: true };
+  })().then(sendResponse, error => sendResponse({ ok: false, error: String(error?.message || error) }));
+  return true;
+});
+
 // Store each event durably until it has been appended to the authorized file.
 // IndexedDB and file handles are shared with the extension side panel.
 const openDb = (name, version, upgrade) => new Promise((resolve, reject) => {

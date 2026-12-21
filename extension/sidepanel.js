@@ -1,5 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
-let activeTabId = null;
+const gameTabIdParam = new URLSearchParams(location.search).get("gameTabId");
+const pinnedGameTabId = /^\d+$/.test(gameTabIdParam || "") ? Number(gameTabIdParam) : null;
+let activeTabId = pinnedGameTabId;
 let connected = false;
 let lastState = null;
 let reconnectPromise = null;
@@ -9,6 +11,7 @@ let berryRefreshTimer = null;
 let cycleSignature = null;
 let queueSignature = null;
 let eventsSignature = null;
+let questSignature = null;
 
 function setText(selector, value) {
   const node = $(selector);
@@ -151,7 +154,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void refresh();
 });
 
-chrome.tabs.onActivated.addListener(() => { void refresh(); });
+chrome.tabs.onActivated.addListener(() => { if (pinnedGameTabId == null) void refresh(); });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (tabId === activeTabId && (changeInfo.status === "complete" || changeInfo.url)) void refresh();
 });
@@ -159,14 +162,18 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   if (tabId === activeTabId) {
     activeTabId = null;
     lastState = null;
-    void refresh();
+    connected = false;
+    connectionError = "游戏窗口已关闭。";
+    renderConnection();
   }
 });
 
-chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
-  activeTabId = tabs[0]?.id ?? null;
-  await refresh();
-});
+if (pinnedGameTabId == null) {
+  chrome.tabs.query({ active: true, lastFocusedWindow: true }, async (tabs) => {
+    activeTabId = tabs[0]?.id ?? null;
+    await refresh();
+  });
+} else void refresh();
 
 $("#target").addEventListener("change", async () => {
   const target = normalizeTarget($("#target").value);
@@ -196,6 +203,17 @@ $("#rotationToggle").addEventListener("change", async () => {
 });
 
 $("#berryToggle").addEventListener("change", saveBerrySettings);
+
+$("#questItems").addEventListener("click", async (event) => {
+  const button = event.target instanceof Element ? event.target.closest("button[data-quest-action]") : null;
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.textContent = "正在检查…";
+  const result = await send({ type: "START_DAILY_RAID" });
+  if (!result?.ok && result?.message) setText("#raidActionFeedback", result.message);
+  button.disabled = false;
+  button.textContent = "自动团体战";
+});
 
 async function saveBerrySettings() {
   const optional = [...document.querySelectorAll("#berryRows input:checked")].map((input) => input.value);
@@ -273,7 +291,7 @@ $("#restoreLatestSave").addEventListener("click", async () => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type === "POKECATCH_STATE" && (sender.tab?.id === activeTabId || sender.id === chrome.runtime.id)) {
+  if (message?.type === "POKECATCH_STATE" && (sender.tab?.id === activeTabId || (sender.tab == null && sender.id === chrome.runtime.id))) {
     render(message.state);
   }
 });
@@ -324,13 +342,25 @@ async function reconnectContentScript() {
 
 async function refresh() {
   if (activeTabId == null) return;
-  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (tabs[0]?.id !== activeTabId) {
-    activeTabId = tabs[0]?.id ?? null;
-    lastState = null;
+  let tab;
+  if (pinnedGameTabId != null) {
+    try { tab = await chrome.tabs.get(pinnedGameTabId); }
+    catch {
+      activeTabId = null;
+      connected = false;
+      connectionError = "游戏窗口已关闭。";
+      renderConnection();
+      return;
+    }
+  } else {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tabs[0]?.id !== activeTabId) {
+      activeTabId = tabs[0]?.id ?? null;
+      lastState = null;
+    }
+    tab = tabs[0];
   }
   if (activeTabId == null) return;
-  const tab = tabs[0];
   if (!tab?.url?.startsWith("https://pokecatch-online.app/")) {
     connected = false;
     connectionError = "请切换到 Poke'Catch 游戏页面。";
@@ -396,6 +426,7 @@ function render(state) {
   renderQueue(state.pendingTeamSwaps || []);
   renderBerries(state.berryAutomation);
   renderEvents(state.events || []);
+  renderQuestSummary(state.questSummary);
   renderConnection();
 }
 
@@ -556,6 +587,65 @@ function renderEvents(events) {
     empty.className = "muted";
     empty.textContent = "暂无活动记录。";
     node.append(empty);
+  }
+}
+
+function renderQuestSummary(summary) {
+  const node = $("#questItems");
+  const items = Array.isArray(summary?.items) ? summary.items : [];
+  const signature = JSON.stringify(summary || null);
+  if (signature === questSignature) return;
+  questSignature = signature;
+  node.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "muted";
+    empty.textContent = "打开游戏「活动」页后读取任务状态。";
+    node.append(empty);
+    setText("#questUpdated", "等待活动页数据");
+    return;
+  }
+  const readyCount = items.filter((item) => item.status?.key === "ready").length;
+  const runningCount = items.filter((item) => item.status?.key === "running").length;
+  const unknownCount = items.filter((item) => item.status?.key === "unknown").length;
+  const checkedAt = summary.available && summary.updatedAt
+    ? new Date(summary.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
+  setText("#questUpdated", checkedAt
+    ? `最近读取 ${checkedAt} · 可参与 ${readyCount} · 进行中 ${runningCount} · 未确认 ${unknownCount}`
+    : "打开「活动」页读取当前状态");
+
+  const order = { ready: 0, running: 1, unknown: 2, done: 3 };
+  const orderedItems = [...items].sort((left, right) =>
+    (order[left.status?.key] ?? 2) - (order[right.status?.key] ?? 2));
+  for (const item of orderedItems) {
+    const row = document.createElement("li");
+    row.className = "quest-item";
+    const heading = document.createElement("div");
+    heading.className = "quest-item-heading";
+    const name = document.createElement("strong");
+    name.textContent = item.name || "活动";
+    const status = document.createElement("span");
+    status.className = `quest-status status-${item.status?.key || "unknown"}`;
+    status.textContent = item.status?.label || "进度未确认";
+    const detail = document.createElement("small");
+    detail.textContent = [item.cadence, item.detail].filter(Boolean).join(" · ");
+    heading.append(name, status);
+    row.append(heading, detail);
+    if (item.action === "raid" && item.status?.key !== "done") {
+      const action = document.createElement("button");
+      action.className = "quest-action";
+      action.type = "button";
+      action.dataset.questAction = item.action;
+      action.textContent = item.actionLabel || "自动团体战";
+      const feedback = document.createElement("small");
+      feedback.id = "raidActionFeedback";
+      feedback.className = "quest-action-feedback";
+      feedback.setAttribute("role", "status");
+      feedback.textContent = item.actionMessage || "";
+      row.append(action, feedback);
+    }
+    node.append(row);
   }
 }
 

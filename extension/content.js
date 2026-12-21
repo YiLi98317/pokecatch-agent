@@ -19,7 +19,7 @@
     { family: "roam", name: "漫游加成", key: "rowap-berry", label: "Rowap", effect: "漫游时长 ×2" },
     { family: "horde", name: "群聚加成", key: "pomeg-berry", label: "Pomeg", effect: "群聚概率 ×2" },
   ];
-  const state = { captureActive: false, captureMode: "route", autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", errorMessage: "", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null };
+  const state = { captureActive: false, captureMode: "route", autoLevelEnabled: false, rotationStatus: "已关闭。", pendingTeamSwaps: [], target: "大针蜂", targetId: "15", captureChance: null, phase: "空闲", message: "自动捕捉已关闭。", errorMessage: "", stage: null, progress: null, activity: null, cycleStrategy: [], team: null, events: [], savedLoopKeys: null, questSummary: null, raidActionMessage: "" };
   state.berryAutomation = { enabled: false, optional: [], rows: [], status: "已关闭。" };
   let berrySettings = { enabled: false, optional: [] };
   let berryLastAttempt = 0;
@@ -46,7 +46,42 @@
   let rotationBlocked = false;
   let capturePreparing = false;
   let capturePlan = null;
+  let questSummarySignature = null;
+  let questSummaryUpdatedAt = null;
+  let latestQuestSummary = null;
   let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
+
+  function addGameControlsButton() {
+    document.getElementById("pokecatch-helper-launcher")?.remove();
+    const host = document.createElement("div");
+    host.id = "pokecatch-helper-launcher";
+    const root = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = `:host{position:fixed;right:12px;bottom:12px;z-index:2147483647}
+      button{border:1px solid #43546a;border-radius:999px;background:#202c3a;color:#e8eef5;
+        box-shadow:0 2px 12px #0009;padding:8px 13px;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer}
+      button:hover{background:#29394b}button:focus-visible{outline:2px solid #78bdf0;outline-offset:2px}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "捕捉助手";
+    button.setAttribute("aria-label", "打开宝可梦捕捉助手");
+    button.addEventListener("click", async event => {
+      event.stopPropagation();
+      button.disabled = true;
+      try {
+        const result = await chrome.runtime.sendMessage({ type: "OPEN_GAME_CONTROLS" });
+        if (!result?.ok) throw new Error(result?.error || "无法打开助手窗口。");
+        button.title = "";
+      } catch (error) {
+        button.title = String(error?.message || error);
+        button.textContent = "打开失败，重试";
+      } finally { button.disabled = false; }
+    });
+    root.append(style, button);
+    document.body.append(host);
+  }
+  if (document.body) addGameControlsButton();
+  else document.addEventListener("DOMContentLoaded", addGameControlsButton, { once: true });
 
   function traceFeature(event, details = {}, force = false) {
     const active = state.captureActive || state.autoLevelEnabled || berrySettings.enabled || rotationBusy || berryNavigating || berryPending || berryPreviousScreen || berryOpenedPanel;
@@ -152,8 +187,16 @@
       sendResponse(snapshot());
       return false;
     }
-    if (["EXPORT_GAME_SAVE", "RESTORE_GAME_SAVE", "CLEAR_EVENTS", "SET_TARGET", "SET_BERRIES", "SET_AUTO_LEVEL", "SET_CAPTURE", "SET_ROAM_CAPTURE"].includes(message?.type)) {
+    if (["EXPORT_GAME_SAVE", "RESTORE_GAME_SAVE", "CLEAR_EVENTS", "SET_TARGET", "SET_BERRIES", "SET_AUTO_LEVEL", "SET_CAPTURE", "SET_ROAM_CAPTURE", "START_DAILY_RAID"].includes(message?.type)) {
       traceFeature("extension.command", { type: message.type, enabled: typeof message.enabled === "boolean" ? message.enabled : undefined }, true);
+    }
+    if (message?.type === "START_DAILY_RAID") {
+      startDailyRaid().then(sendResponse).catch((error) => {
+        state.raidActionMessage = error instanceof Error ? error.message : String(error);
+        publish();
+        sendResponse({ ok: false, message: state.raidActionMessage });
+      });
+      return true;
     }
     if (message?.type === "EXPORT_GAME_SAVE") {
       try {
@@ -277,6 +320,35 @@
     return /^[1-9]\d{0,3}$/.test(id) && Number(id) <= 1025 ? id : null;
   }
 
+  async function startDailyRaid() {
+    if (state.captureActive || rotationBusy || berryNavigating) {
+      throw new Error("请先停止其他自动化，再开始异色团体战。");
+    }
+    let root = document.querySelector("#raid-root");
+    if (!root || !isVisible(root)) {
+      const activityTab = [...document.querySelectorAll("button")]
+        .find((button) => normalizeActivityText(button.textContent) === "活动" && isVisible(button));
+      if (!activityTab) throw new Error("找不到游戏「活动」页入口。");
+      activityTab.click();
+      for (let attempt = 0; attempt < 30; attempt++) {
+        await sleep(100);
+        root = document.querySelector("#raid-root");
+        if (root && isVisible(root)) break;
+      }
+    }
+    refreshSavedGameCache();
+    if (!cachedSavedGame?.eventProgress?.raidStateAvailable) throw new Error("无法读取异色团体战存档状态。");
+    if (!cachedSavedGame.eventProgress.raidTargetSelected) {
+      state.raidActionMessage = "今日团体战宝可梦尚未选择；已停止，未抽取目标或开始战斗。";
+      refreshState();
+      publish();
+      return { ok: false, message: state.raidActionMessage };
+    }
+    state.raidActionMessage = "已检测到今日目标。自动队伍选择和连续挑战尚未开始。";
+    publish();
+    return { ok: false, message: state.raidActionMessage };
+  }
+
   function targetSpeciesId(target) {
     const value = String(target || "").trim();
     const match = /^#?(\d+)$/.exec(value);
@@ -328,6 +400,17 @@
         team: saved.team,
         road: Array.isArray(saved.road) ? saved.road : null,
         mons: saved.mons,
+        eventProgress: {
+          raidStateAvailable: Boolean(saved.raids && typeof saved.raids === "object"),
+          raidTargetSelected: hasRaidTarget(saved.raids?.pick),
+          raidPityRecords: Object.values(saved.raids?.pity && typeof saved.raids.pity === "object" ? saved.raids.pity : {})
+            .map((entry) => ({ date: typeof entry?.date === "string" ? entry.date : null, count: entry?.n }))
+            .filter((entry) => Number.isFinite(entry.count)),
+          candyStateAvailable: Boolean(saved.candy && typeof saved.candy === "object"),
+          candyPlayedDate: typeof saved.candy?.played === "string" ? saved.candy.played : null,
+          candyRunActive: Boolean(saved.candy?.run && typeof saved.candy.run === "object"),
+          towerRunActive: Boolean(saved.tower?.run && typeof saved.tower.run === "object"),
+        },
       } : null;
     } catch {
       cachedSavedGame = null;
@@ -339,6 +422,128 @@
   function readSavedLoopKeys() { return cachedSavedLoops; }
 
   function readSavedGameState() { return cachedSavedGame; }
+
+  function normalizeActivityText(value) {
+    return String(value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function hasRaidTarget(value) {
+    if (value == null || value === false || value === 0) return false;
+    if (typeof value === "string") return Boolean(value.trim());
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === "object") return Object.values(value).some((entry) => entry != null && entry !== false && entry !== "");
+    return true;
+  }
+
+  function parisDateKey(epoch = Date.now()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(new Date(epoch));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+  }
+
+  function activityStatus(text, { done = [], ready = [], readyAllowed = true, running = false } = {}) {
+    if (done.some((pattern) => pattern.test(text))) return { key: "done", label: "已完成" };
+    if (running) return { key: "running", label: "进行中" };
+    if (readyAllowed && ready.some((pattern) => pattern.test(text))) return { key: "ready", label: "尚未完成 · 可参与" };
+    return { key: "unknown", label: "进度未确认" };
+  }
+
+  function readQuestSummary(savedGame) {
+    const root = document.querySelector("#raid-root");
+    const available = Boolean(root && isVisible(root));
+    if (!available && latestQuestSummary) return latestQuestSummary;
+    const rootText = available ? normalizeActivityText(root.innerText || root.textContent) : "";
+    const buttons = available ? [...root.querySelectorAll("button")].map((button) => ({
+      text: normalizeActivityText(button.innerText || button.textContent), disabled: Boolean(button.disabled || button.getAttribute("aria-disabled") === "true"),
+    })) : [];
+    const buttonFor = (pattern) => buttons.find((button) => pattern.test(button.text)) || { text: "", disabled: true };
+    const eventProgress = savedGame?.eventProgress || {};
+    const today = parisDateKey(gameClockNow());
+    const todayRaidPity = (Array.isArray(eventProgress.raidPityRecords) ? eventProgress.raidPityRecords : [])
+      .filter((entry) => entry.date === today && Number.isFinite(entry.count));
+    const raidPityCounts = todayRaidPity.map((entry) => entry.count);
+    const raidPityCount = raidPityCounts.length && raidPityCounts.every((count) => count === raidPityCounts[0])
+      ? raidPityCounts[0] : raidPityCounts.length ? null : 0;
+    const candyRunActive = Boolean(eventProgress.candyRunActive);
+    const towerRunActive = Boolean(eventProgress.towerRunActive);
+    const raidButton = buttonFor(/异色团体战|团体战/);
+    const candyButton = buttonFor(/糖果工厂/);
+    const towerButton = buttonFor(/对战塔/);
+    const raidText = raidButton.text;
+    const candyText = candyButton.text;
+    const towerText = towerButton.text;
+    const giftAction = buttonFor(/打开一份礼物|打开礼物/);
+    const giftText = [
+      giftAction.text,
+      rootText.match(/(?:活动\s*)?圣诞礼物.{0,100}/)?.[0] || "",
+    ].filter(Boolean).join(" · ");
+    const candyRecord = candyText.match(/纪录：([^，。]+)/)?.[1];
+    const towerRecord = towerText.match(/纪录：([^，。]+)/)?.[1];
+    const candyDescription = candyText.replace(/\s*纪录：[^，。]+/, "").trim();
+    const items = [
+      {
+        id: "gift", name: "每日礼物", cadence: "每日",
+        status: activityStatus(giftText, {
+          done: [/今日已领取/, /礼物已领取/, /今天的礼物已打开/],
+          ready: [/打开一份礼物/, /打开礼物/],
+          readyAllowed: !giftAction.disabled,
+        }),
+        detail: giftText || (available && /圣诞礼物/.test(rootText) ? "礼物活动已显示，领取状态未能确认。" : "请在游戏「活动」页查看礼物状态。"),
+      },
+      {
+        id: "raid", name: "异色团体战", cadence: "每日",
+        status: !eventProgress.raidStateAvailable
+          ? { key: "unknown", label: "存档不可用" }
+          : raidPityCount != null && raidPityCount >= 150
+            ? { key: "done", label: "已达到保底" }
+            : !eventProgress.raidTargetSelected
+              ? { key: "needs-selection", label: "未选择宝可梦" }
+              : { key: "ready", label: "尚未完成 · 可挑战" },
+        detail: [
+          eventProgress.raidTargetSelected ? raidText || "已从存档读取目标。" : "存档显示尚未选择今日目标。",
+          raidPityCount != null ? `保底进度 ${raidPityCount}/150` : raidPityCounts.length ? `今日存档保底记录：${raidPityCounts.map((count) => `${count}/150`).join(" · ")}` : "保底进度 0/150",
+        ].filter(Boolean).join(" · "),
+        action: "raid",
+        actionLabel: "自动团体战",
+        actionMessage: state.raidActionMessage,
+      },
+      {
+        id: "candy", name: "糖果工厂", cadence: "每日",
+        status: !eventProgress.candyStateAvailable
+          ? { key: "unknown", label: "存档不可用" }
+          : candyRunActive
+            ? { key: "running", label: "进行中" }
+            : eventProgress.candyPlayedDate === today
+              ? { key: "done", label: "今日已完成" }
+              : eventProgress.candyPlayedDate == null || /^\d{4}-\d{2}-\d{2}$/.test(eventProgress.candyPlayedDate)
+                ? { key: "ready", label: "今日未完成 · 可挑战" }
+                : { key: "unknown", label: "存档日期无法识别" },
+        detail: [
+          eventProgress.candyPlayedDate ? `存档游玩日期 ${eventProgress.candyPlayedDate}` : "存档未记录今日已挑战。",
+          candyDescription,
+          candyRecord ? `纪录：${candyRecord}` : "",
+        ].filter(Boolean).join(" · "),
+      },
+      {
+        id: "tower", name: "对战塔", cadence: "每周",
+        status: activityStatus(towerText, {
+          done: [/本周挑战已完成/, /本周已完成/],
+          readyAllowed: !towerButton.disabled,
+          running: towerRunActive,
+        }),
+        detail: [towerRunActive ? "本周挑战仍在进行。" : "本周完成状态未能从存档确认。", towerRecord ? `纪录：${towerRecord}` : ""].filter(Boolean).join(" · "),
+      },
+    ];
+    const signature = JSON.stringify({ available, items });
+    if (signature !== questSummarySignature) {
+      questSummarySignature = signature;
+      questSummaryUpdatedAt = available ? Date.now() : null;
+    }
+    latestQuestSummary = { available, updatedAt: questSummaryUpdatedAt, items };
+    return latestQuestSummary;
+  }
 
   // The game clock is a monotonic server-adjusted epoch. Clock.now() persists
   // its latest value under this same-origin key; use it as a floor on Date.now.
@@ -417,6 +622,7 @@
     } : null;
     state.activity = state.captureActive ? "遭遇战之间" : null;
     state.cycleStrategy = savedLoopKeys === null ? [] : groupLoopStages(savedLoopKeys);
+    state.questSummary = readQuestSummary(savedGame);
     if (savedGame) {
       const byUid = new Map(savedGame.mons.map(mon => [String(mon.uid), mon]));
       const roster = savedGame.team.map(uid => byUid.get(String(uid))).filter(Boolean).map(mon => ({
