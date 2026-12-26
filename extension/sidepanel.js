@@ -127,7 +127,8 @@ function normalizeTarget(value) {
 
 for (const help of document.querySelectorAll(".chance-help, .info-help")) {
   const button = help.querySelector("button");
-  button.addEventListener("click", () => {
+  button.addEventListener("click", event => {
+    if (help.closest(".quest-section > summary")) event.stopPropagation();
     const pinned = help.classList.toggle("pinned");
     button.setAttribute("aria-expanded", String(pinned));
     if (!pinned) button.blur();
