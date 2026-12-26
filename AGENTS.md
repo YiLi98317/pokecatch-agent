@@ -41,6 +41,7 @@ The save files are real player data. Never commit, publish, upload, overwrite, r
 - Existing `docs/` and `debug/extension-diagnostics/*.json` paths are ignored by `.gitignore`; do not force-add or unignore them without a clear request.
 - Development commands are in `README.md` and `package.json`. Do not run tests unless the user asks for testing or verification.
 - When adding or substantially changing a side-panel section, place an info icon immediately after its title and put the section's explanatory/help text in its tooltip. Reuse the existing `.info-help`, `.info-icon`, and `.help-text` pattern in `sidepanel.html`/`sidepanel.css` rather than adding a separate description paragraph.
+- Make every feature and section in the side panel expandable/collapsible by default, using native `<details>`/`<summary>` where practical. Keep a section open initially only when the user asks for that or preserving its current visibility is necessary for the requested change.
 
 ## Side-panel UI quality standard
 

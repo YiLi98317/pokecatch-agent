@@ -51,37 +51,80 @@
   let latestQuestSummary = null;
   let lastKnownScreen = document.querySelector("button[data-screen].active")?.dataset.screen || "";
 
+  function findGameTabList() {
+    const first = document.querySelector("button[data-screen]");
+    if (!first) return null;
+    let candidate = first.parentElement;
+    for (let depth = 0; candidate && depth < 3; depth++, candidate = candidate.parentElement) {
+      if (candidate.querySelectorAll(":scope > button[data-screen]").length >= 3) return candidate;
+    }
+    return first.parentElement;
+  }
+
   function addGameControlsButton() {
-    document.getElementById("pokecatch-helper-launcher")?.remove();
-    const host = document.createElement("div");
-    host.id = "pokecatch-helper-launcher";
-    const root = host.attachShadow({ mode: "closed" });
-    const style = document.createElement("style");
-    style.textContent = `:host{position:fixed;right:12px;bottom:12px;z-index:2147483647}
-      button{border:1px solid #43546a;border-radius:999px;background:#202c3a;color:#e8eef5;
-        box-shadow:0 2px 12px #0009;padding:8px 13px;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer}
-      button:hover{background:#29394b}button:focus-visible{outline:2px solid #78bdf0;outline-offset:2px}`;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = "捕捉助手";
-    button.setAttribute("aria-label", "打开宝可梦捕捉助手");
-    button.addEventListener("click", async event => {
-      event.stopPropagation();
-      button.disabled = true;
-      try {
-        const result = await chrome.runtime.sendMessage({ type: "OPEN_GAME_CONTROLS" });
-        if (!result?.ok) throw new Error(result?.error || "无法打开助手窗口。");
-        button.title = "";
-      } catch (error) {
-        button.title = String(error?.message || error);
-        button.textContent = "打开失败，重试";
-      } finally { button.disabled = false; }
-    });
-    root.append(style, button);
-    document.body.append(host);
+    const tabList = findGameTabList();
+    if (!tabList) return;
+    let host = document.getElementById("pokecatch-helper-launcher");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "pokecatch-helper-launcher";
+      const root = host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `:host{display:block;margin:6px 0 0;position:relative;z-index:2147483000}
+        button{width:100%;min-height:36px;padding:7px 10px;border:1px solid #43546a;border-radius:7px;
+          background:#202c3a;color:#e8eef5;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer}
+        button:hover{background:#29394b}button:focus-visible{outline:2px solid #78bdf0;outline-offset:2px}`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "捕捉助手";
+      button.setAttribute("aria-label", "打开宝可梦捕捉助手面板");
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", event => {
+        event.stopPropagation();
+        const panel = document.getElementById("pokecatch-helper-panel");
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        button.setAttribute("aria-expanded", String(!panel.hidden));
+        const currentTabList = findGameTabList();
+        if (!panel.hidden && currentTabList) positionGameControlsPanel(currentTabList, panel);
+      });
+      root.append(style, button);
+    }
+    if (host.parentElement !== tabList) tabList.append(host);
+    if (!document.getElementById("pokecatch-helper-panel")) {
+      const panel = document.createElement("div");
+      panel.id = "pokecatch-helper-panel";
+      panel.hidden = true;
+      panel.setAttribute("role", "region");
+      panel.setAttribute("aria-label", "宝可梦捕捉助手");
+      panel.style.cssText = "position:fixed;z-index:2147482999;overflow:hidden;background:#10151d;border:1px solid #43546a;border-radius:10px;box-shadow:0 8px 32px #0009";
+      const frame = document.createElement("iframe");
+      frame.title = "宝可梦捕捉助手控制面板";
+      chrome.runtime.sendMessage({ type: "GET_CALLING_GAME_TAB" }).then(result => {
+        const query = result?.tabId == null ? "" : `?gameTabId=${encodeURIComponent(result.tabId)}`;
+        frame.src = `${chrome.runtime.getURL("sidepanel.html")}${query}`;
+      }).catch(() => { frame.src = chrome.runtime.getURL("sidepanel.html"); });
+      frame.style.cssText = "width:100%;height:100%;border:0;background:#10151d";
+      panel.append(frame);
+      document.body.append(panel);
+    }
+  }
+
+  function positionGameControlsPanel(tabList, panel) {
+    const rect = tabList.getBoundingClientRect();
+    const left = Math.min(Math.max(rect.right + 10, 0), Math.max(0, window.innerWidth - 320));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${Math.max(8, rect.top)}px`;
+    panel.style.width = `${Math.max(320, window.innerWidth - left - 12)}px`;
+    panel.style.height = `${Math.max(280, window.innerHeight - Math.max(8, rect.top) - 12)}px`;
   }
   if (document.body) addGameControlsButton();
   else document.addEventListener("DOMContentLoaded", addGameControlsButton, { once: true });
+  window.addEventListener("resize", () => {
+    const tabList = findGameTabList();
+    const panel = document.getElementById("pokecatch-helper-panel");
+    if (tabList && panel && !panel.hidden) positionGameControlsPanel(tabList, panel);
+  });
 
   function traceFeature(event, details = {}, force = false) {
     const active = state.captureActive || state.autoLevelEnabled || berrySettings.enabled || rotationBusy || berryNavigating || berryPending || berryPreviousScreen || berryOpenedPanel;
@@ -716,6 +759,7 @@
 
   let mutationRefreshTimer = 0;
   const mutationObserver = new MutationObserver(() => {
+    addGameControlsButton();
     if (mutationRefreshTimer) return;
     mutationRefreshTimer = window.setTimeout(() => {
       mutationRefreshTimer = 0;

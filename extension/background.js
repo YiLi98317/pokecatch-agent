@@ -9,6 +9,12 @@ chrome.windows.onRemoved.addListener(windowId => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "GET_CALLING_GAME_TAB") {
+    const tabId = sender.tab?.id;
+    const url = sender.url || sender.tab?.url || "";
+    sendResponse(url.startsWith("https://pokecatch-online.app/") && tabId != null ? { ok: true, tabId } : { ok: false });
+    return false;
+  }
   if (message?.type !== "OPEN_GAME_CONTROLS") return;
   const tabId = sender.tab?.id;
   if (!tabId || !(sender.url || sender.tab.url || "").startsWith("https://pokecatch-online.app/")) {

@@ -8,6 +8,12 @@
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "打开宝可梦捕捉助手" },
   "side_panel": { "default_path": "sidepanel.html" },
+  "web_accessible_resources": [
+    {
+      "resources": ["sidepanel.html", "sidepanel.css", "sidepanel.js", "pokemon-names.js"],
+      "matches": ["https://pokecatch-online.app/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": ["https://pokecatch-online.app/*"],
