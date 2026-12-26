@@ -19,7 +19,7 @@
     <section class="target-section">
       <label for="target">目标宝可梦</label>
       <div class="target-control">
-        <input id="target" value="大针蜂" autocomplete="off" list="pokemonTargets">
+        <input id="target" value="大针蜂" autocomplete="on" list="pokemonTargets">
         <datalist id="pokemonTargets"></datalist>
       </div>
     </section>
@@ -65,6 +65,29 @@
       <p id="roamCaptureBerryStatus" class="muted"></p>
       <p id="roamBerryStatus" class="muted"></p>
     </section>
+
+    <details class="capture-panel special-panel">
+      <summary class="mode-heading">
+        <span class="mode-title-row">
+          <h2>条件遭遇捕捉</h2>
+          <span class="info-help">
+            <button class="info-trigger" type="button" aria-label="条件遭遇捕捉说明" aria-expanded="false" aria-controls="specialInfoHelp" aria-describedby="specialInfoHelp">i</button>
+            <span id="specialInfoHelp" class="help-text" role="tooltip">先捕获基础洛托姆，再选择电器形态。助手按所选形态检查对应章节运行中的地点步骤和天气条件；目标事件未生成时自动重开本轮。若本轮步骤表缺失或章节不匹配，会停止并显示原因。</span>
+          </span>
+        </span>
+        <input id="specialCaptureToggle" type="checkbox" role="switch" aria-label="条件遭遇捕捉">
+      </summary>
+      <label for="specialTarget">形态</label>
+      <select id="specialTarget" aria-label="选择洛托姆形态">
+        <option value="47901">洛托姆（加热形态）</option>
+        <option value="47902">洛托姆（清洗形态）</option>
+        <option value="47903">洛托姆（结冰形态）</option>
+        <option value="47904" selected>洛托姆（旋转形态）</option>
+        <option value="47905">洛托姆（切割形态）</option>
+      </select>
+      <p id="specialMessage" class="muted"></p>
+      <p id="specialStatus" class="muted"></p>
+    </details>
 
     <section>
       <h2>游戏状态</h2>

@@ -85,6 +85,8 @@
         const saved = ctx.cachedSavedGame;
         const previousNode = saved?.node;
         const previousRuns = saved?.runs;
+        const previousNodeCount = saved?.nodeCount;
+        const previousNodes = JSON.stringify(saved?.nodes || null);
         const control = await loopControl(key);
         const row = control?.closest(".mp-row");
         if (!row) throw new Error("找不到目标关卡操作按钮。");
@@ -121,7 +123,9 @@
           await ctx.sleep(250);
           const updated = ctx.cachedSavedGame;
           const restarted = !restart || updated?.runs !== previousRuns ||
-            (Number.isInteger(previousNode) && Number.isInteger(updated?.node) && updated.node < previousNode);
+            (Number.isInteger(previousNode) && Number.isInteger(updated?.node) && updated.node < previousNode) ||
+            updated?.nodeCount !== previousNodeCount || JSON.stringify(updated?.nodes || null) !== previousNodes ||
+            (attempt >= 5 && previousNode === 0 && updated?.node === 0 && updated?.chapter === chapter && !updated?.paused);
           if (updated?.chapter === chapter && !updated.paused && updated.nodeCount > 0 && restarted) {
             trace("chapter.confirmed", { requestedChapter: chapter, restart });
             return;
@@ -133,6 +137,22 @@
         throw error;
       } finally {
         ctx.capturePreparing = false;
+      }
+    }
+    async function findSpecialRun(targetId, selected) {
+      while (!ctx.stopCapture) {
+        ctx.refreshState();
+        if (!ctx.capturePlan?.best?.special) throw new Error(ctx.capturePlan?.reason || "条件遭遇当前不可用，已停止自动捕捉。");
+        const saved = ctx.cachedSavedGame;
+        const result = globalThis.PokeCatchPlanner?.specialRunStatus(targetId, saved);
+        const alreadyPassed = result?.status === "present" && Number.isInteger(result.nodeIndex) &&
+          Number.isInteger(saved?.node) && saved.node > result.nodeIndex;
+        trace("special.run_checked", { status: result?.status || "unknown", eventNode: result?.nodeIndex ?? null,
+          passed: alreadyPassed, chapter: saved?.chapter, node: saved?.node, runs: saved?.runs, nodeCount: saved?.nodeCount });
+        if (result?.status === "present" && !alreadyPassed) return result;
+        if (result?.status !== "absent" && !alreadyPassed) throw new Error(result?.reason || "无法读取条件遭遇生成结果；自动捕捉已停止。");
+        trace("special.run_rerolled", { chapter: selected, runs: saved?.runs, reason: alreadyPassed ? "event-step-passed" : "event-not-generated" });
+        await applyChapter(selected, { restart: true });
       }
     }
     async function runCaptureLoop() {
@@ -176,10 +196,12 @@
       // If the target chapter is already active, the normal path chooses
       // Continue and preserves the user's in-progress run or battle.
       await applyChapter(selected);
+      if (ctx.state.captureMode === "special") await findSpecialRun(targetId, selected);
       let roamingBattleSeen = false;
       let roamingBattleMissingPasses = 0;
       ctx.state.phase = "运行中";
-      if (ctx.state.captureMode !== "roaming") ctx.state.message = `正在捕捉${ctx.state.target}。循环已设为所选关卡。`;
+      if (ctx.state.captureMode === "special") ctx.state.message = `正在寻找${plan.best.targetName}。符合地点与天气条件时检查本轮生成结果。`;
+      else if (ctx.state.captureMode !== "roaming") ctx.state.message = `正在捕捉${ctx.state.target}。循环已设为所选关卡。`;
       ctx.updateBerryAutomation();
       ctx.publish();
       while (!ctx.stopCapture) {
@@ -211,6 +233,21 @@
             }
           }
         }
+        let specialEventPending = false;
+        if (ctx.state.captureMode === "special") {
+          const result = globalThis.PokeCatchPlanner?.specialRunStatus(targetId, ctx.cachedSavedGame);
+          if (result?.status === "present" && Number.isInteger(result.nodeIndex) && Number.isInteger(ctx.cachedSavedGame?.node)) {
+            if (ctx.cachedSavedGame.node > result.nodeIndex && !ctx.rotationBusy) {
+              trace("special.event_step_passed", { eventNode: result.nodeIndex, node: ctx.cachedSavedGame.node });
+              await applyChapter(selected, { restart: true });
+              await findSpecialRun(targetId, selected);
+              ctx.updateBerryAutomation();
+              ctx.publish();
+              continue;
+            }
+            specialEventPending = ctx.cachedSavedGame.node <= result.nodeIndex;
+          }
+        }
         plan = ctx.capturePlan;
         if (ctx.state.captureMode === "roaming" && !plan?.best?.roaming) {
           plan = await waitForRoamingPlacement(plan, hasCapturedTarget);
@@ -220,12 +257,13 @@
           }
           if (ctx.stopCapture) break;
         }
-        if (!plan?.best) throw new Error(plan?.reason || "当前没有可用关卡。");
+        if (!plan?.best && !specialEventPending) throw new Error(plan?.reason || "当前没有可用关卡。");
         if (ctx.state.captureMode === "roaming" && !plan.best.roaming) throw new Error("漫游目标已离开当前地区或计时结束，自动追踪已停止。");
-        if (plan.best.chapter !== selected && !ctx.rotationBusy) {
+        if (plan?.best && plan.best.chapter !== selected && !ctx.rotationBusy) {
           trace("capture.chapter_changed", { previousChapter: selected, requestedChapter: plan.best.chapter });
           selected = plan.best.chapter;
           await applyChapter(selected);
+          if (ctx.state.captureMode === "special") await findSpecialRun(targetId, selected);
           if (ctx.state.captureMode !== "roaming") ctx.state.message = `已根据当前条件更新${ctx.state.target}的捕捉关卡。`;
           ctx.updateBerryAutomation();
           ctx.publish();

@@ -61,23 +61,46 @@
     return first.parentElement;
   }
 
+  function findGameActionButton() {
+    return [...document.querySelectorAll("button")].find(button => {
+      if (button.closest("#pokecatch-helper-launcher")) return false;
+      const label = `${button.getAttribute("aria-label") || ""} ${button.title || ""} ${button.textContent || ""}`;
+      const rect = button.getBoundingClientRect();
+      return rect.width > 0 && rect.top < 140 && /save|setting|存档|设置/i.test(label);
+    });
+  }
+
+  function findGameTopBar() {
+    const action = findGameActionButton();
+    if (action) {
+      let candidate = action.parentElement;
+      for (let depth = 0; candidate && depth < 4; depth++, candidate = candidate.parentElement) {
+        const rect = candidate.getBoundingClientRect();
+        if (rect.top <= 120 && rect.height > 0 && rect.height < 180) return candidate;
+      }
+    }
+    return document.querySelector('[role="toolbar"]') || document.querySelector("header");
+  }
+
   function addGameControlsButton() {
-    const tabList = findGameTabList();
-    if (!tabList) return;
+    const topBar = findGameTopBar();
+    if (!topBar) return;
     let host = document.getElementById("pokecatch-helper-launcher");
     if (!host) {
       host = document.createElement("div");
       host.id = "pokecatch-helper-launcher";
       const root = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = `:host{display:block;margin:6px 0 0;position:relative;z-index:2147483000}
-        button{width:100%;min-height:36px;padding:7px 10px;border:1px solid #43546a;border-radius:7px;
-          background:#202c3a;color:#e8eef5;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer}
-        button:hover{background:#29394b}button:focus-visible{outline:2px solid #78bdf0;outline-offset:2px}`;
+      style.textContent = `:host{display:block;position:fixed;z-index:2147483000}
+        button{display:grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid #43546a;border-radius:7px;
+          background:#202c3a;color:#e8eef5;cursor:pointer}
+        button:hover{background:#29394b}button:focus-visible{outline:2px solid #78bdf0;outline-offset:2px}
+        svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}`;
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "捕捉助手";
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16v11H4z"/><path d="M8 8.5 9.5 5h5L16 8.5M8 13h8M8 16h5"/><circle cx="18" cy="17" r="3"/><path d="m20.2 19.2 1.3 1.3"/></svg>';
       button.setAttribute("aria-label", "打开宝可梦捕捉助手面板");
+      button.title = "宝可梦捕捉助手";
       button.setAttribute("aria-expanded", "false");
       button.addEventListener("click", event => {
         event.stopPropagation();
@@ -85,12 +108,13 @@
         if (!panel) return;
         panel.hidden = !panel.hidden;
         button.setAttribute("aria-expanded", String(!panel.hidden));
-        const currentTabList = findGameTabList();
-        if (!panel.hidden && currentTabList) positionGameControlsPanel(currentTabList, panel);
+        const currentTopBar = findGameTopBar();
+        if (!panel.hidden && currentTopBar) positionGameControlsPanel(currentTopBar, panel);
       });
       root.append(style, button);
     }
-    if (host.parentElement !== tabList) tabList.append(host);
+    if (host.parentElement !== document.body) document.body.append(host);
+    positionGameLauncher(topBar, host);
     if (!document.getElementById("pokecatch-helper-panel")) {
       const panel = document.createElement("div");
       panel.id = "pokecatch-helper-panel";
@@ -110,20 +134,38 @@
     }
   }
 
-  function positionGameControlsPanel(tabList, panel) {
-    const rect = tabList.getBoundingClientRect();
-    const left = Math.min(Math.max(rect.right + 10, 0), Math.max(0, window.innerWidth - 320));
+  function positionGameLauncher(topBar, host) {
+    const action = findGameActionButton();
+    if (!action) return;
+    const actionRect = action.getBoundingClientRect();
+    const width = 34;
+    const gap = 6;
+    const left = Math.max(4, actionRect.left - width - gap);
+    const top = Math.max(4, actionRect.top + (actionRect.height - width) / 2);
+    host.style.left = `${left}px`;
+    host.style.top = `${top}px`;
+  }
+
+  function positionGameControlsPanel(topBar, panel) {
+    const rect = topBar.getBoundingClientRect();
+    const launcher = document.getElementById("pokecatch-helper-launcher");
+    if (launcher) positionGameLauncher(topBar, launcher);
+    const tabList = findGameTabList();
+    const left = Math.min(Math.max((tabList?.getBoundingClientRect().right || 0) + 10, 0), Math.max(0, window.innerWidth - 320));
+    const top = Math.min(Math.max(rect.bottom + 8, 8), Math.max(8, window.innerHeight - 280));
     panel.style.left = `${left}px`;
-    panel.style.top = `${Math.max(8, rect.top)}px`;
+    panel.style.top = `${top}px`;
     panel.style.width = `${Math.max(320, window.innerWidth - left - 12)}px`;
-    panel.style.height = `${Math.max(280, window.innerHeight - Math.max(8, rect.top) - 12)}px`;
+    panel.style.height = `${Math.max(280, window.innerHeight - top - 12)}px`;
   }
   if (document.body) addGameControlsButton();
   else document.addEventListener("DOMContentLoaded", addGameControlsButton, { once: true });
   window.addEventListener("resize", () => {
-    const tabList = findGameTabList();
+    const topBar = findGameTopBar();
     const panel = document.getElementById("pokecatch-helper-panel");
-    if (tabList && panel && !panel.hidden) positionGameControlsPanel(tabList, panel);
+    const launcher = document.getElementById("pokecatch-helper-launcher");
+    if (topBar && launcher) positionGameLauncher(topBar, launcher);
+    if (topBar && panel && !panel.hidden) positionGameControlsPanel(topBar, panel);
   });
 
   function traceFeature(event, details = {}, force = false) {
@@ -156,6 +198,7 @@
     get berrySettings() { return berrySettings; }, set berrySettings(value) { berrySettings = value; },
     get berryWakeTimer() { return berryWakeTimer; }, set berryWakeTimer(value) { berryWakeTimer = value; },
     get cachedSavedGame() { return cachedSavedGame; },
+    get cachedBattle() { return cachedBattle; },
     get capturePlan() { return capturePlan; },
     get savedLoopKeys() { return cachedSavedLoops; },
     get targetSpeciesId() { return targetSpeciesId; },
@@ -204,7 +247,7 @@
     berrySettings = { enabled: Boolean(stored.berrySettings?.enabled), optional: Array.isArray(stored.berrySettings?.optional) ? stored.berrySettings.optional : [] };
     updateBerryAutomation();
     state.target = stored.target === "Beedrill" ? "大针蜂" : String(stored.target || "大针蜂");
-    state.targetId = suppliedSpeciesId(stored.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
+    state.targetId = isSpecialRotomFormId(stored.targetId) || suppliedSpeciesId(stored.targetId) || targetSpeciesId(state.target) || (state.target === "大针蜂" ? "15" : null);
     safeStorageSet({ target: state.target, targetId: state.targetId });
     state.events = Array.isArray(stored.pokeCatchEvents)
       ? stored.pokeCatchEvents.filter(isRecentActivityEvent).slice(-100).map((event) => ({
@@ -281,7 +324,7 @@
     if (message?.type === "SET_TARGET") {
       if (state.captureActive) { sendResponse(snapshot()); return false; }
       state.target = String(message.target || "大针蜂").trim();
-      state.targetId = suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target);
+      state.targetId = isSpecialRotomFormId(message.targetId) || suppliedSpeciesId(message.targetId) || targetSpeciesId(state.target);
       safeStorageSet({ target: state.target, targetId: state.targetId });
       sendResponse(snapshot());
       return false;
@@ -355,12 +398,33 @@
       sendResponse(snapshot());
       return false;
     }
+    if (message?.type === "SET_SPECIAL_CAPTURE") {
+      state.target = String(message.target || state.target || "洛托姆").trim();
+      const specialId = String(message.targetId ?? "");
+      state.targetId = /^4790[1-5]$/.test(specialId) ? specialId : null;
+      if (message.enabled && !state.captureActive) {
+        state.captureMode = "special";
+        state.errorMessage = "";
+        stopCapture = false;
+        state.captureActive = true;
+        state.phase = "启动中";
+        state.message = "正在检查条件遭遇与当前运行步骤。";
+        loopPromise = runCaptureLoop().catch(error => fail(error)).finally(() => { loopPromise = null; });
+      } else if (!message.enabled && state.captureActive && state.captureMode === "special") stopCapture = true;
+      sendResponse(snapshot());
+      return false;
+    }
     return false;
   });
 
   function suppliedSpeciesId(value) {
     const id = String(value ?? "");
     return /^[1-9]\d{0,3}$/.test(id) && Number(id) <= 1025 ? id : null;
+  }
+
+  function isSpecialRotomFormId(value) {
+    const id = String(value ?? "");
+    return /^4790[1-5]$/.test(id) ? id : null;
   }
 
   async function startDailyRaid() {
@@ -439,7 +503,9 @@
         linked: Boolean(saved.link),
         node: Number.isInteger(saved.adv?.node) ? saved.adv.node : null,
         nodeCount: Array.isArray(saved.adv?.nodes) ? saved.adv.nodes.length : null,
-        nodes: Array.isArray(saved.adv?.nodes) ? saved.adv.nodes.map(node => ({ type: node.type, name: node.name })) : null,
+        // Keep generated step metadata in memory so special encounters can be
+        // recognized from the same data the game's step bar renders.
+        nodes: Array.isArray(saved.adv?.nodes) ? saved.adv.nodes.map(node => node && typeof node === "object" ? { ...node } : node) : null,
         team: saved.team,
         road: Array.isArray(saved.road) ? saved.road : null,
         mons: saved.mons,
@@ -639,7 +705,9 @@
   function refreshState() {
     const savedGame = readSavedGameState();
     const savedLoopKeys = readSavedLoopKeys();
-    capturePlan = globalThis.PokeCatchPlanner?.plan(state.targetId, savedGame) || null;
+    capturePlan = state.captureMode === "special" || isSpecialRotomFormId(state.targetId)
+      ? globalThis.PokeCatchPlanner?.planSpecial(state.targetId, savedGame, gameClockNow()) || null
+      : globalThis.PokeCatchPlanner?.plan(state.targetId, savedGame) || null;
     const roamPlan = state.captureMode === "roaming"
       ? globalThis.PokeCatchPlanner?.planRoaming(state.targetId, savedGame, gameClockNow()) : null;
     const roamingActive = Boolean(roamPlan);
@@ -647,7 +715,8 @@
       const chapter = globalThis.PokeCatchEncounterIndex.chapters[roamPlan.chapter];
       capturePlan = { ...capturePlan, best: { chapter: roamPlan.chapter, name: chapter.label || chapter.name, chance: null, unlocked: true, roaming: true, until: roamPlan.until }, reason: null, roaming: true };
     }
-    const capture = estimateCaptureChance(state.targetId, savedGame, roamingActive);
+    const captureId = state.captureMode === "special" ? "479" : state.targetId;
+    const capture = estimateCaptureChance(captureId, savedGame, roamingActive);
     state.captureChance = capture?.label || null;
     state.captureDetails = capture?.details || "暂无捕获率数据。";
     state.currentEncounter = globalThis.PokeCatchPlanner?.currentRun(state.targetId, savedGame) || null;

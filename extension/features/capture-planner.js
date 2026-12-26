@@ -226,5 +226,60 @@
     if (!Number.isInteger(chapter) || !data.chapters[chapter] || !Number.isFinite(until) || until <= now) return null;
     return { id, chapter, until, remaining: until - now, record: placement };
   }
-  globalThis.PokeCatchPlanner = { plan, planRoaming, currentRun };
+  const rotomSpecialForms = {
+    "47901": { name: "洛托姆（加热形态）", area: "dppt:sinnoh-route-227-area", weather: "ash" },
+    "47902": { name: "洛托姆（清洗形态）", area: "dppt:sinnoh-route-213-area", weather: "rain" },
+    "47903": { name: "洛托姆（结冰形态）", area: "dppt:sinnoh-route-217-area", time: "night" },
+    "47904": { name: "洛托姆（旋转形态）", area: "dppt:valley-windworks-area", weather: "storm" },
+    "47905": { name: "洛托姆（切割形态）", area: "dppt:trophy-garden-area" },
+  };
+  function planSpecial(targetId, save, now = Date.now()) {
+    const id = String(targetId || "");
+    const form = rotomSpecialForms[id];
+    if (!form) return { best: null, reason: "请选择一种洛托姆电器形态。" };
+    if (!save) return { best: null, reason: "尚未读取到游戏存档。" };
+    const registered = value => Boolean(save.dex?.[String(value)]?.regs && Object.keys(save.dex[String(value)].regs).length);
+    if (!(Array.isArray(save.mons) && save.mons.some(mon => String(mon?.id) === "479")) && !registered(479)) {
+      return { best: null, reason: "需要先捕获基础形态洛托姆，才能触发电器形态遭遇。" };
+    }
+    if ((Array.isArray(save.mons) && save.mons.some(mon => String(mon?.id) === id)) || registered(id)) {
+      return { best: null, reason: `${form.name}已在存档中，自动捕捉无需启动。` };
+    }
+    const chapter = data.chapters.find(item => item.steps?.some(step => step.kind === "route" && step.wild > 0 && step.areas?.includes(form.area)));
+    if (!chapter) return { best: null, reason: `本地遭遇索引中没有${form.name}的地点。` };
+    if (!Number.isInteger(save.unlocked) || chapter.index > save.unlocked) {
+      return { best: null, reason: `${form.name}的遭遇章节尚未解锁。` };
+    }
+    const step = chapter.steps.find(item => item.kind === "route" && item.wild > 0 && item.areas?.includes(form.area));
+    const date = new Date(now);
+    const time = chapter.day && save.unlocked <= chapter.index ? "day" : phase(date);
+    if (form.time && time !== form.time) {
+      return { best: null, reason: `${form.name}只会在夜晚出现。` };
+    }
+    if (form.weather && weather(chapter, chapter.reg || "sinnoh", step, date, time) !== form.weather) {
+      const labels = { storm: "雷暴", rain: "下雨", blizzard: "暴风雪", ash: "火山灰" };
+      return { best: null, reason: `${form.name}需要${labels[form.weather]}天气；条件满足后再启动。` };
+    }
+    return {
+      best: { chapter: chapter.index, name: step.label || step.name, chance: null, unlocked: true,
+        special: id, targetName: form.name, area: form.area },
+      reason: null,
+    };
+  }
+  function specialRunStatus(targetId, save) {
+    const form = rotomSpecialForms[String(targetId || "")];
+    if (!form) return { status: "unsupported" };
+    if (!Array.isArray(save?.nodes) || !save.nodes.length) return { status: "unknown", reason: "存档中暂无本轮步骤列表。" };
+    const chapter = data.chapters.find(item => item.steps?.some(step => step.kind === "route" && step.wild > 0 && step.areas?.includes(form.area)));
+    if (!chapter || Number(save.chapter) !== chapter.index) {
+      return { status: "unknown", reason: "当前生成步骤不属于目标所在章节，无法确认本轮结果。" };
+    }
+    // The generated save node carries the static encounter's species/form id.
+    // This is the authoritative event marker; no tooltip text or DOM parsing is needed.
+    const staticEncounterIndex = save.nodes.findIndex(node => node?.type === "static" && Number(node.id) === Number(targetId));
+    return staticEncounterIndex >= 0
+      ? { status: "present", nodeIndex: staticEncounterIndex }
+      : { status: "absent" };
+  }
+  globalThis.PokeCatchPlanner = { plan, planRoaming, planSpecial, specialRunStatus, currentRun };
 })();

@@ -95,6 +95,20 @@ for (const [id, names] of Object.entries(pokemonSpeciesNames)) {
   option.value = label;
   $("#pokemonTargets").append(option);
 }
+const rotomForms = [
+  ["47901", "洛托姆（加热形态）"],
+  ["47902", "洛托姆（清洗形态）"],
+  ["47903", "洛托姆（结冰形态）"],
+  ["47904", "洛托姆（旋转形态）"],
+  ["47905", "洛托姆（切割形态）"],
+];
+for (const [id, name] of rotomForms) {
+  targetNames.set(name, name);
+  targetIds.set(name, id);
+  const option = document.createElement("option");
+  option.value = name;
+  $("#pokemonTargets").append(option);
+}
 
 function normalizeTarget(value) {
   const trimmed = value.trim();
@@ -105,7 +119,7 @@ function normalizeTarget(value) {
 for (const help of document.querySelectorAll(".chance-help, .info-help")) {
   const button = help.querySelector("button");
   button.addEventListener("click", event => {
-    if (help.closest(".quest-section > summary")) event.stopPropagation();
+    if (help.closest("summary")) event.stopPropagation();
     const pinned = help.classList.toggle("pinned");
     button.setAttribute("aria-expanded", String(pinned));
     if (!pinned) button.blur();
@@ -156,8 +170,13 @@ if (pinnedGameTabId == null) {
 $("#target").addEventListener("change", async () => {
   const target = normalizeTarget($("#target").value);
   $("#target").value = target;
+  const targetId = targetIds.get(target);
+  if (/^4790[1-5]$/.test(String(targetId || ""))) {
+    $("#specialTarget").value = targetId;
+    await chrome.storage.local.set({ specialRotomTargetId: targetId });
+  }
   await chrome.storage.local.set({ target });
-  await send({ type: "SET_TARGET", target, targetId: targetIds.get(target) });
+  await send({ type: "SET_TARGET", target, targetId });
 });
 
 $("#captureToggle").addEventListener("change", async () => {
@@ -173,6 +192,27 @@ $("#roamCaptureToggle").addEventListener("change", async () => {
   $("#target").value = target;
   await send({ type: "SET_ROAM_CAPTURE", enabled: $("#roamCaptureToggle").checked, target, targetId: targetIds.get(target) });
   await refresh();
+});
+
+$("#specialCaptureToggle").addEventListener("change", async () => {
+  const target = $("#specialTarget").selectedOptions[0]?.textContent || "洛托姆";
+  $("#target").value = target;
+  await chrome.storage.local.set({ target });
+  await send({ type: "SET_SPECIAL_CAPTURE", enabled: $("#specialCaptureToggle").checked, target, targetId: $("#specialTarget").value });
+  await refresh();
+});
+
+$("#specialTarget").addEventListener("change", async () => {
+  const targetId = $("#specialTarget").value;
+  const target = $("#specialTarget").selectedOptions[0]?.textContent || "洛托姆";
+  $("#target").value = target;
+  await chrome.storage.local.set({ specialRotomTargetId: targetId, target });
+  await send({ type: "SET_TARGET", target, targetId });
+});
+chrome.storage.local.get({ specialRotomTargetId: "47904" }, stored => {
+  if ([...$("#specialTarget").options].some(option => option.value === stored.specialRotomTargetId)) {
+    $("#specialTarget").value = stored.specialRotomTargetId;
+  }
 });
 
 $("#rotationToggle").addEventListener("change", async () => {
@@ -368,17 +408,24 @@ function render(state) {
   if (!state) return;
   lastState = state;
   if (state.target && document.activeElement !== $("#target")) $("#target").value = state.target;
+  const specialRotomSelected = /^4790[1-5]$/.test(String(state.targetId || ""));
   $("#target").disabled = Boolean(state.captureActive);
-  $("#captureToggle").disabled = Boolean(state.captureActive && state.captureMode === "roaming");
-  $("#roamCaptureToggle").disabled = Boolean(state.captureActive && state.captureMode !== "roaming");
-  $("#captureToggle").checked = Boolean(state.captureActive && state.captureMode !== "roaming");
+  $("#captureToggle").disabled = specialRotomSelected || Boolean(state.captureActive && state.captureMode !== "route");
+  $("#roamCaptureToggle").disabled = specialRotomSelected || Boolean(state.captureActive && state.captureMode !== "roaming");
+  $("#specialCaptureToggle").disabled = Boolean(state.captureActive && state.captureMode !== "special");
+  if (specialRotomSelected && $("#specialTarget").value !== String(state.targetId)) $("#specialTarget").value = String(state.targetId);
+  $("#specialTarget").disabled = Boolean(state.captureActive);
+  $("#captureToggle").checked = Boolean(state.captureActive && state.captureMode === "route");
   $("#roamCaptureToggle").checked = Boolean(state.captureActive && state.captureMode === "roaming");
+  $("#specialCaptureToggle").checked = Boolean(state.captureActive && state.captureMode === "special");
   const roaming = state.captureMode === "roaming";
+  const specialMode = state.captureMode === "special";
+  const special = specialMode || specialRotomSelected;
   $("#captureRates").hidden = !state.captureActive || roaming;
   $("#rotationToggle").checked = Boolean(state.autoLevelEnabled);
   setText("#runBadge", state.phase || "空闲");
   $("#runBadge").className = "badge" + (state.captureActive ? " active" : "");
-  setText("#message", roaming || state.message === "自动捕捉已关闭。" ? "" : state.message || "");
+  setText("#message", roaming || special || state.message === "自动捕捉已关闭。" ? "" : state.message || "");
   setText("#planStatus", state.planStatus || "");
   setText("#captureBerryStatus", roaming ? "" : state.captureBerryStatus || "");
   const roamingError = roaming && Boolean(state.errorMessage) && (state.phase === "错误" || state.phase === "error");
@@ -390,6 +437,10 @@ function render(state) {
     : "");
   setText("#roamCaptureBerryStatus", roaming ? state.captureBerryStatus || "" : "");
   setText("#roamBerryStatus", roaming ? state.roamingBerryStatus || "" : "");
+  setText("#specialMessage", specialMode && state.phase === "错误" ? state.errorMessage || state.message : "");
+  $("#specialMessage").classList.toggle("error-message", specialMode && state.phase === "错误");
+  const specialStatus = specialMode ? state.message || state.planStatus || "" : state.planStatus || "请选择符合条件的洛托姆形态。";
+  setText("#specialStatus", special && state.phase !== "错误" ? specialStatus : "");
   setText("#captureChance", state.captureChance || "暂无可用数据");
   setText("#captureHelp", state.captureDetails || "暂无捕获率数据。");
   const run = state.currentEncounter;
