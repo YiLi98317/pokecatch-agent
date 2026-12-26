@@ -132,9 +132,10 @@
 
     <details class="save-section">
       <summary>存档备份</summary>
-      <p class="muted">保存到项目 backups 文件夹，不会上传。</p>
-      <button id="exportSave" type="button">导出存档备份</button>
-      <button id="restoreLatestSave" type="button">恢复最新备份到本地存档</button>
+      <p class="muted">保存时选择备份文件的位置；加载时选择要恢复的备份文件。</p>
+      <button id="exportSave" type="button">保存存档备份</button>
+      <button id="restoreLatestSave" type="button">加载存档备份</button>
+      <input id="importSaveFile" type="file" accept=".json,application/json" hidden>
       <p id="saveExportStatus" class="muted" aria-live="polite"></p>
     </details>
 

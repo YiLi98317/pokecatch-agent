@@ -55,29 +55,6 @@ async function diagnosticsDirectoryHandle(forceChoose = false) {
   } finally { db.close(); }
 }
 
-async function backupsDirectoryHandle() {
-  const db = await openDiagnosticsDb();
-  try {
-    let handle = await new Promise((resolve, reject) => {
-      const request = db.transaction("handles", "readonly").objectStore("handles").get("backupsDirectory");
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error || new Error("无法读取备份文件夹授权。"));
-    });
-    const isNew = !handle;
-    if (isNew) handle = await window.showDirectoryPicker({ id: "pokecatch-save-backups", mode: "readwrite" });
-    if (handle.name !== "backups") throw new Error("请在项目根目录中选择现有的 backups 文件夹。");
-    let permission = await handle.queryPermission({ mode: "readwrite" });
-    if (permission !== "granted") permission = await handle.requestPermission({ mode: "readwrite" });
-    if (permission !== "granted") throw new Error("没有获得 backups 文件夹写入权限。");
-    if (isNew) await new Promise((resolve, reject) => {
-      const request = db.transaction("handles", "readwrite").objectStore("handles").put(handle, "backupsDirectory");
-      request.onsuccess = resolve;
-      request.onerror = () => reject(request.error || new Error("无法保存 backups 文件夹授权。"));
-    });
-    return handle;
-  } finally { db.close(); }
-}
-
 function showTraceAuthorizationWarning(required) {
   $("#traceWarning").hidden = !required;
 }
@@ -241,50 +218,58 @@ $("#exportSave").addEventListener("click", async () => {
   try {
     const result = await send({ type: "EXPORT_GAME_SAVE" });
     if (!result?.ok) throw new Error(result?.error || connectionError || "无法读取当前游戏存档。");
-    const directory = await backupsDirectoryHandle();
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = `pokecatch-save-${timestamp}.json`;
-    const file = await directory.getFileHandle(filename, { create: true });
-    const writable = await file.createWritable();
-    await writable.write(JSON.stringify(result.save, null, 2));
-    await writable.close();
+    const url = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(result.save, null, 2))}`;
+    await chrome.downloads.download({ url, filename, saveAs: true });
     tracePanelAction("save.backup_completed", { filename });
-    status.textContent = `存档已保存到 backups/${filename}。`;
+    status.textContent = `已开始保存存档备份 ${filename}。`;
   } catch (error) {
     tracePanelAction("save.backup_failed", { error: String(error?.message || error) });
-    status.textContent = error instanceof Error ? error.message : String(error);
+    status.textContent = error?.message?.includes("USER_CANCELED")
+      ? "已取消保存；没有写入备份文件。"
+      : error instanceof Error ? error.message : String(error);
   } finally {
     button.disabled = false;
   }
 });
 
-$("#restoreLatestSave").addEventListener("click", async () => {
+const importSaveFile = $("#importSaveFile");
+$("#restoreLatestSave").addEventListener("click", () => {
   tracePanelAction("save.restore_started");
+  $("#saveExportStatus").textContent = "请选择要加载的存档备份…";
+  importSaveFile.value = "";
+  importSaveFile.click();
+});
+
+importSaveFile.addEventListener("cancel", () => {
+  $("#saveExportStatus").textContent = "已取消加载；当前存档未更改。";
+  tracePanelAction("save.restore_cancelled");
+});
+
+importSaveFile.addEventListener("change", async () => {
+  const file = importSaveFile.files?.[0];
   const button = $("#restoreLatestSave"), status = $("#saveExportStatus");
+  if (!file) {
+    status.textContent = "已取消加载；当前存档未更改。";
+    tracePanelAction("save.restore_cancelled");
+    return;
+  }
   button.disabled = true;
-  status.textContent = "正在查找最新备份…";
   try {
-    const directory = await backupsDirectoryHandle();
-    const names = [];
-    for await (const [name, handle] of directory.entries()) {
-      if (handle.kind === "file" && /^pokecatch-save-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.json$/.test(name)) names.push(name);
-    }
-    names.sort().reverse();
-    if (!names.length) throw new Error("backups 文件夹中没有 Poke'Catch 存档备份。");
-    const file = await directory.getFileHandle(names[0]);
-    const backup = JSON.parse(await (await file.getFile()).text());
+    const backup = JSON.parse(await file.text());
     if (!backup || !Array.isArray(backup.mons) || !Array.isArray(backup.team) || !backup.adv) {
-      throw new Error("最新备份文件格式无效。");
+      throw new Error("存档备份文件格式无效。");
     }
-    if (!window.confirm(`将用 ${names[0]} 替换当前浏览器中的本地游戏存档，并刷新游戏页面。请确认已退出 Google/Discord 账号，以免该账号同步覆盖测试副本。继续吗？`)) {
-      tracePanelAction("save.restore_cancelled", { filename: names[0] });
+    if (!window.confirm(`将用 ${file.name} 替换当前浏览器中的本地游戏存档，并刷新游戏页面。请确认已退出 Google/Discord 账号，以免该账号同步覆盖测试副本。继续吗？`)) {
+      tracePanelAction("save.restore_cancelled", { filename: file.name });
       status.textContent = "已取消恢复；当前存档未更改。";
       return;
     }
     const result = await send({ type: "RESTORE_GAME_SAVE", save: backup });
     if (!result?.ok) throw new Error(result?.error || connectionError || "恢复存档失败。");
-    tracePanelAction("save.restore_completed", { filename: names[0] });
-    status.textContent = `正在从 ${names[0]} 恢复本地存档并刷新游戏…`;
+    tracePanelAction("save.restore_completed", { filename: file.name });
+    status.textContent = `正在从 ${file.name} 恢复本地存档并刷新游戏…`;
   } catch (error) {
     tracePanelAction("save.restore_failed", { error: String(error?.message || error) });
     status.textContent = error instanceof Error ? error.message : String(error);

@@ -3,7 +3,7 @@
   "name": "宝可梦捕捉助手",
   "version": "0.3.3",
   "description": "为 Poke'Catch 提供可选自动化控制。",
-  "permissions": ["storage", "sidePanel", "scripting"],
+  "permissions": ["storage", "sidePanel", "scripting", "downloads"],
   "host_permissions": ["https://pokecatch-online.app/*"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "打开宝可梦捕捉助手" },
